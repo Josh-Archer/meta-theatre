@@ -3,12 +3,17 @@ package casa.archer.metatheatre
 import com.meta.spatial.runtime.StereoMode
 
 /**
- * Stereoscopic format detection, ported from questkit's `xr-video::format`
- * (DeskQuest#220) and quest-jellyfin-3d's `quest-jellyfin-player::format`
- * (PR #38). Precedence, applied independently of projection: an MV-HEVC
- * stream/filename label wins, then Jellyfin's `Video3DFormat`, then filename
- * packing tags, then mono/flat. Detection never opens the file and does not
- * imply the decoder can play the result.
+ * Stereoscopic format detection backed by the shared Rust core
+ * (`rust/theatre-format` via `theatre_core` JNI), aligned with questkit's
+ * `xr-video::format` (DeskQuest#220) and quest-jellyfin-3d's
+ * `quest-jellyfin-player::format` (PR #38).
+ *
+ * Precedence, applied independently of projection: an MV-HEVC stream/filename
+ * label wins, then Jellyfin's `Video3DFormat`, then filename packing tags,
+ * then mono/flat. Detection never opens the file and does not imply the
+ * decoder can play the result.
+ *
+ * Note: enum declaration order matches the wire ordinals in `theatre-format`.
  */
 enum class StereoFormat {
     MONO, HALF_SIDE_BY_SIDE, FULL_SIDE_BY_SIDE, HALF_OVER_UNDER, FULL_OVER_UNDER,
@@ -47,15 +52,10 @@ data class DetectedStereo(
 }
 
 /** Map every Jellyfin `Video3DFormat` spelling; unknown values return null. */
-fun jellyfinStereoFormat(value: String?): StereoFormat? =
-    when (value?.trim()?.lowercase()) {
-        "halfsidebyside" -> StereoFormat.HALF_SIDE_BY_SIDE
-        "fullsidebyside" -> StereoFormat.FULL_SIDE_BY_SIDE
-        "fulloverunder", "fulltopandbottom" -> StereoFormat.FULL_OVER_UNDER
-        "halfoverunder", "halftopandbottom" -> StereoFormat.HALF_OVER_UNDER
-        "mvc" -> StereoFormat.MVC
-        else -> null
-    }
+fun jellyfinStereoFormat(value: String?): StereoFormat? {
+    val ordinal = NativeStereo3D.nativeJellyfinStereoFormat(value)
+    return StereoFormat.entries.getOrNull(ordinal)
+}
 
 /**
  * Detect packing, eye order, and projection for one item. [streamLabels] are
@@ -67,30 +67,17 @@ fun detectStereo(
     path: String?,
     streamLabels: List<String> = emptyList(),
 ): DetectedStereo {
-    val filename = filenameHints(path)
-    val explicitMultiview = streamLabels.any(::isMvHevcLabel)
-    val filenameMultiview = path != null && isMvHevcFilename(path)
-    val (format, source) = when {
-        explicitMultiview -> StereoFormat.MV_HEVC to DetectionSource.CONTAINER
-        filenameMultiview -> StereoFormat.MV_HEVC to DetectionSource.FILENAME
-        else -> {
-            val fromJellyfin = jellyfinStereoFormat(video3dFormat)
-            when {
-                fromJellyfin != null -> fromJellyfin to DetectionSource.JELLYFIN
-                filename.stereo != null -> filename.stereo to DetectionSource.FILENAME
-                else -> StereoFormat.MONO to DetectionSource.DEFAULT
-            }
-        }
-    }
-    val fromName = path?.let(::eyeOrderFromFilename)
-    val eyeOrder = when (format) {
-        StereoFormat.HALF_OVER_UNDER, StereoFormat.FULL_OVER_UNDER ->
-            if (fromName == EyeOrder.BOTTOM_TOP) EyeOrder.BOTTOM_TOP else EyeOrder.TOP_BOTTOM
-        StereoFormat.HALF_SIDE_BY_SIDE, StereoFormat.FULL_SIDE_BY_SIDE ->
-            if (fromName == EyeOrder.RIGHT_LEFT) EyeOrder.RIGHT_LEFT else EyeOrder.LEFT_RIGHT
-        else -> EyeOrder.LEFT_RIGHT
-    }
-    return DetectedStereo(format, eyeOrder, filename.projection ?: StereoProjection.FLAT, source)
+    val packed = NativeStereo3D.nativeDetectStereo(
+        video3dFormat,
+        path,
+        streamLabels.toTypedArray(),
+    )
+    return DetectedStereo(
+        format = StereoFormat.entries.getOrElse(packed and 0xFF) { StereoFormat.MONO },
+        eyeOrder = EyeOrder.entries.getOrElse((packed ushr 8) and 0xFF) { EyeOrder.LEFT_RIGHT },
+        projection = StereoProjection.entries.getOrElse((packed ushr 16) and 0xFF) { StereoProjection.FLAT },
+        source = DetectionSource.entries.getOrElse((packed ushr 24) and 0xFF) { DetectionSource.DEFAULT },
+    )
 }
 
 /** Route a detected format to the video panel's stereo mode, if it has one. */
@@ -101,82 +88,40 @@ fun stereoModeFor(format: StereoFormat): StereoMode = when (format) {
     else -> StereoMode.None
 }
 
-private data class FilenameHints(val stereo: StereoFormat?, val projection: StereoProjection?)
-
-private fun filenameHints(path: String?): FilenameHints {
-    if (path == null) return FilenameHints(null, null)
-    val basename = path.split('/', '\\').lastOrNull().orEmpty()
-    val stem = basename.substringBeforeLast('.', basename)
-    val lower = stem.lowercase()
-    var explicit: StereoFormat? = null
-    var generic: StereoFormat? = null
-    var is3d = false
-    var projection: StereoProjection? = null
-    var fisheye = false
-    val tokenPattern = Regex("[a-z0-9]+")
-    for (match in tokenPattern.findAll(lower)) {
-        val token = match.value
-        val underscore = match.range.first > 0 && lower[match.range.first - 1] == '_'
-        if (explicit == null) {
-            explicit = when (token) {
-                "hsbs" -> StereoFormat.HALF_SIDE_BY_SIDE
-                "fsbs" -> StereoFormat.FULL_SIDE_BY_SIDE
-                "hou", "htab" -> StereoFormat.HALF_OVER_UNDER
-                "fou", "ftab" -> StereoFormat.FULL_OVER_UNDER
-                "mvc" -> StereoFormat.MVC
-                "mvhevc" -> StereoFormat.MV_HEVC
-                else -> null
-            }
-        }
-        if (generic == null) {
-            generic = when {
-                token == "sbs" -> StereoFormat.HALF_SIDE_BY_SIDE
-                token == "ou" || token == "tab" -> StereoFormat.HALF_OVER_UNDER
-                token == "lr" && underscore -> StereoFormat.HALF_SIDE_BY_SIDE
-                token == "tb" && underscore -> StereoFormat.HALF_OVER_UNDER
-                else -> null
-            }
-        }
-        if (token == "3d") is3d = true
-        if (token == "fisheye") fisheye = true
-        if (projection == null) {
-            projection = when (token) {
-                "180" -> StereoProjection.EQUIRECT_180
-                "360" -> StereoProjection.EQUIRECT_360
-                else -> null
-            }
+/** JNI entry points into `rust/theatre-core-jni` (`libtheatre_core.so`). */
+internal object NativeStereo3D {
+    init {
+        val explicitPath = System.getProperty("meta.theatre.native.lib")
+        if (!explicitPath.isNullOrBlank()) {
+            loadHostLibrary(explicitPath)
+        } else {
+            System.loadLibrary("theatre_core")
         }
     }
-    val stereo = explicit ?: generic ?: if (is3d) StereoFormat.UNSPECIFIED_3D else null
-    return FilenameHints(stereo, if (fisheye) StereoProjection.FISHEYE else projection)
-}
 
-private fun isMvHevcLabel(value: String): Boolean {
-    val normalized = value.filter { it.isLetterOrDigit() }.lowercase()
-    return normalized in setOf("mvhevc", "spatialmvhevc", "multiviewhevc", "multiviewmain", "multiviewmain10")
-}
-
-private fun isMvHevcFilename(path: String): Boolean {
-    val basename = path.split('/', '\\').lastOrNull().orEmpty()
-    val stem = basename.substringBeforeLast('.', basename)
-    val tokens = stem.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
-    if (tokens.any(::isMvHevcLabel)) return true
-    return tokens.zipWithNext().any { (a, b) ->
-        a.equals("mv", ignoreCase = true) && b.equals("hevc", ignoreCase = true)
-    }
-}
-
-/** `RL`/`BT` (and `LR`/`TB`) as whole tokens of the basename. */
-private fun eyeOrderFromFilename(path: String): EyeOrder? {
-    val basename = path.split('/', '\\').lastOrNull().orEmpty()
-    val stem = basename.substringBeforeLast('.', basename)
-    return stem.split(Regex("[^A-Za-z0-9]+")).firstNotNullOfOrNull { token ->
-        when (token.lowercase()) {
-            "rl" -> EyeOrder.RIGHT_LEFT
-            "lr" -> EyeOrder.LEFT_RIGHT
-            "bt" -> EyeOrder.BOTTOM_TOP
-            "tb" -> EyeOrder.TOP_BOTTOM
-            else -> null
+    private fun loadHostLibrary(path: String) {
+        try {
+            System.load(path)
+        } catch (err: UnsatisfiedLinkError) {
+            if (err.message?.contains("already loaded in another classloader") != true) throw err
+            // Robolectric sandboxes load classes in separate ClassLoaders within one JVM;
+            // each ClassLoader requires its own native library path.
+            val source = java.io.File(path)
+            val ext = source.extension.takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
+            val copy = java.io.File.createTempFile("theatre_core_", ext)
+            copy.deleteOnExit()
+            source.copyTo(copy, overwrite = true)
+            System.load(copy.absolutePath)
         }
     }
+
+    @JvmStatic
+    external fun nativeJellyfinStereoFormat(value: String?): Int
+
+    @JvmStatic
+    external fun nativeDetectStereo(
+        video3dFormat: String?,
+        path: String?,
+        streamLabels: Array<String>,
+    ): Int
 }
