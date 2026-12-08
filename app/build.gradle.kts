@@ -1,8 +1,68 @@
+import org.gradle.internal.os.OperatingSystem
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
     alias(libs.plugins.jetbrains.kotlin.plugin.compose)
     alias(libs.plugins.meta.spatial.plugin)
+}
+
+val rustWorkspaceDir = rootProject.file("rust")
+val rustManifest = rustWorkspaceDir.resolve("Cargo.toml")
+val rustTargetDir = System.getenv("CARGO_TARGET_DIR")?.takeIf { it.isNotBlank() }?.let(::file)
+    ?: rustWorkspaceDir.resolve("target")
+val rustHostLibDir = layout.buildDirectory.dir("generated/rust-host")
+val rustAndroidJniLibsDir = layout.buildDirectory.dir("generated/rust-jniLibs")
+val cargoHomeBin = File(System.getProperty("user.home"), ".cargo/bin")
+
+fun resolveCargoExecutable(): String {
+    System.getenv("CARGO")?.takeIf { it.isNotBlank() }?.let { return it }
+    val name = if (OperatingSystem.current().isWindows) "cargo.exe" else "cargo"
+    val candidate = File(cargoHomeBin, name)
+    return if (candidate.isFile) candidate.absolutePath else name
+}
+
+fun cargoPathEnv(): String {
+    val existing = System.getenv("PATH").orEmpty()
+    return if (cargoHomeBin.isDirectory) {
+        "${cargoHomeBin.absolutePath}${File.pathSeparator}$existing"
+    } else {
+        existing
+    }
+}
+
+fun hostLibraryFileName(): String = when {
+    OperatingSystem.current().isMacOsX -> "libtheatre_core.dylib"
+    OperatingSystem.current().isWindows -> "theatre_core.dll"
+    else -> "libtheatre_core.so"
+}
+
+val buildRustCoreHost by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Builds the host libtheatre_core shared library for JVM unit tests."
+    workingDir(rustWorkspaceDir)
+    inputs.files(
+        fileTree(rustWorkspaceDir) {
+            include("Cargo.toml", "Cargo.lock", "**/Cargo.toml", "**/src/**/*.rs")
+        },
+    )
+    outputs.file(rustHostLibDir.map { it.file(hostLibraryFileName()) })
+    environment("PATH", cargoPathEnv())
+    commandLine(
+        resolveCargoExecutable(),
+        "build",
+        "--manifest-path",
+        rustManifest.absolutePath,
+        "-p",
+        "theatre-core-jni",
+    )
+    doLast {
+        val built = rustTargetDir.resolve("debug").resolve(hostLibraryFileName())
+        check(built.isFile) { "Expected host Rust library at ${built.absolutePath}" }
+        val outDir = rustHostLibDir.get().asFile
+        outDir.mkdirs()
+        built.copyTo(outDir.resolve(hostLibraryFileName()), overwrite = true)
+    }
 }
 
 android {
@@ -17,6 +77,12 @@ android {
         versionCode = 1
         versionName = "1.0"
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(rustAndroidJniLibsDir)
+        }
     }
 
     externalNativeBuild { ndkBuild { path = file("src/main/cpp/Android.mk") } }
@@ -91,3 +157,46 @@ dependencies {
 }
 
 spatial { shaders { sources.add(project.layout.projectDirectory.dir("src/shaders")) } }
+
+val buildRustCoreAndroid by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Cross-compiles libtheatre_core.so for arm64-v8a using cargo-ndk."
+    workingDir(rustWorkspaceDir)
+    inputs.files(
+        fileTree(rustWorkspaceDir) {
+            include("Cargo.toml", "Cargo.lock", "**/Cargo.toml", "**/src/**/*.rs")
+        },
+    )
+    outputs.file(rustAndroidJniLibsDir.map { it.file("arm64-v8a/libtheatre_core.so") })
+    environment("PATH", cargoPathEnv())
+    environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
+    commandLine(
+        resolveCargoExecutable(),
+        "ndk",
+        "--target",
+        "arm64-v8a",
+        "--platform",
+        "34",
+        "--output-dir",
+        rustAndroidJniLibsDir.get().asFile.absolutePath,
+        "--",
+        "build",
+        "--package",
+        "theatre-core-jni",
+        "--release",
+    )
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(buildRustCoreAndroid)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildRustCoreHost)
+    doFirst {
+        systemProperty(
+            "meta.theatre.native.lib",
+            rustHostLibDir.get().file(hostLibraryFileName()).asFile.absolutePath,
+        )
+    }
+}

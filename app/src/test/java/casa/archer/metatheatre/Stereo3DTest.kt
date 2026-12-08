@@ -65,7 +65,12 @@ class Stereo3DTest {
             Triple("SBSpecial.OUtlander.TABle.3Days.1800.360p.mkv", StereoFormat.MONO, StereoProjection.FLAT),
             Triple("Movie.LR.TB.mkv", StereoFormat.MONO, StereoProjection.FLAT),
             Triple("/media/3D/360/Normal.1080p.mkv", StereoFormat.MONO, StereoProjection.FLAT),
+            Triple("""C:\3D\HSBS\Normal.mkv""", StereoFormat.MONO, StereoProjection.FLAT),
             Triple("Movie.hsbs", StereoFormat.MONO, StereoProjection.FLAT),
+            Triple("Dive.180.FishEye.3D.mp4", StereoFormat.UNSPECIFIED_3D, StereoProjection.FISHEYE),
+            Triple("旅行—_lR_180.mp4", StereoFormat.HALF_SIDE_BY_SIDE, StereoProjection.EQUIRECT_180),
+            Triple("HSBS", StereoFormat.HALF_SIDE_BY_SIDE, StereoProjection.FLAT),
+            Triple("", StereoFormat.MONO, StereoProjection.FLAT),
         )
         for ((name, stereo, projection) in cases) {
             val detected = detectStereo(null, name)
