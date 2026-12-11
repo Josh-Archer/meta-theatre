@@ -13,6 +13,15 @@ import java.security.MessageDigest
  */
 class LegacyAssetPackagingTest {
     @Test
+    fun archivedBackgroundsStayOutOfAndroidResources() {
+        val root = repoRoot()
+        for (name in listOf("ceiling", "earth", "floor", "skydome", "trim", "wall")) {
+            assertFalse(File(root, "app/src/main/res/drawable-nodpi/$name.jpg").exists())
+            assertTrue(File(root, "art/textures/legacy-android/$name.jpg").length() > 1000)
+        }
+    }
+
+    @Test
     fun unreferencedLegacyAssetsStayOutOfTheRuntimeTree() {
         val assets = File(repoRoot(), "app/src/main/assets")
         for (relative in EXCLUDED) {

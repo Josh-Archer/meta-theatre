@@ -68,6 +68,23 @@ stable catalog imagery, independent of sunlight. Their preprocessing pass has
 no depth writes and always sits behind foreground bodies. Scene depth parameters
 are 0.05–120,000 m.
 
+## Lunar relief and stellar parallax
+
+The current Moon uses the [NASA CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/)
+LROC color mosaic with an OpenGL tangent normal map derived from LOLA elevation.
+The normal map affects the lighting inside the existing silhouette. The lunar
+surface and rocky planets use a blend of diffuse and particulate scattering.
+The cloud planets use a separate limb profile. The star vertex shader follows
+eye translation and retains sky rotation and the existing 4K catalog map.
+
+The reviewed 2048 × 1024 lunar maps are in `textures/celestial_20261111/`.
+The original color and elevation TIFFs are under `textures/solar/nasa/`.
+Run `art/scripts/author_lunar_relief.py` in a clean background Blender process
+to create `blender/solar_lunar_relief.blend` from the original solar library.
+Run `python3 art/scripts/check_solar_lighting.py /var/tmp/solar-check` with
+ModernGL, NumPy and Pillow for the desktop shader tests and Moon preview.
+Check the additional texture storage and stereo appearance on a headset.
+
 ## Assets and sources
 
 - `blender/solar_system.blend`: packed, editable source with neutral asset library,
@@ -87,7 +104,7 @@ are 0.05–120,000 m.
   theatre reference omits the movie panel and chair to show the assets.
 - `../app/src/main/assets/solar_credits.txt`: redistribution credits and changes.
 
-Planet, Moon, Sun and ring maps are [Solar System Scope / INOVE](https://www.solarsystemscope.com/textures/),
+Planet, Sun and ring maps are [Solar System Scope / INOVE](https://www.solarsystemscope.com/textures/),
 CC BY 4.0. They include artistic color treatment and filled mapping gaps. Venus
 uses cloud-cover imagery. Stars use [NASA Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851/),
 Ernie Wright, NASA/Goddard Scientific Visualization Studio; Gaia DR2: ESA/Gaia/DPAC.

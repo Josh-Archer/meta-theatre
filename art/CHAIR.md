@@ -1,5 +1,10 @@
 # Lounge chair — October 5, 2026
 
+The current export uses `blender/lounge_chair_realism_20261111.blend` with
+satin leather and oiled walnut. It retains 48,436 triangles and six materials.
+See [the runtime asset notes](validation/QUEST_ASSETS.md) for the export steps.
+The original build and its measurements follow below.
+
 The runtime chair was rebuilt in the live Blender MCP session as a saddle-leather
 lounge chair with walnut seat/back shells, padded arm caps, graphite metal sled
 rails, rubber feet, and champagne-metal mounting hardware. Upholstery has shaped

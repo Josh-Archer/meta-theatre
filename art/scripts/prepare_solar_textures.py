@@ -6,6 +6,7 @@ build_solar_assets.py, preserving the source here for re-authoring.
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import hashlib
+import shutil
 import json
 import requests
 from PIL import Image
@@ -19,7 +20,7 @@ PLANETS = {
     'mercury': '8k_mercury.jpg', 'venus': '4k_venus_atmosphere.jpg',
     'mars': '8k_mars.jpg', 'jupiter': '8k_jupiter.jpg',
     'saturn': '8k_saturn.jpg', 'uranus': '2k_uranus.jpg',
-    'neptune': '2k_neptune.jpg', 'moon': '8k_moon.jpg', 'sun': '8k_sun.jpg',
+    'neptune': '2k_neptune.jpg', 'sun': '8k_sun.jpg',
     'saturn_rings': '8k_saturn_ring_alpha.png',
 }
 
@@ -49,6 +50,13 @@ def acquire(item):
 if __name__ == '__main__':
     with ThreadPoolExecutor(max_workers=3) as pool:
         records = list(pool.map(acquire, [*PLANETS.items(), ('stars', 'starmap_2020_4k.exr')]))
+    # Retain the registered NASA color and elevation pair when refreshing planets.
+    for filename in ('moon.jpg', 'moon_normal.png'):
+        source = ROOT / 'art/textures/celestial_20261111' / filename
+        shutil.copyfile(source, RUNTIME / filename)
+        records.append(dict(name=source.stem, source=str(source.relative_to(ROOT)),
+                            url='https://svs.gsfc.nasa.gov/4720/', dimensions=[2048, 1024],
+                            bytes=source.stat().st_size, sha256=hashlib.sha256(source.read_bytes()).hexdigest()))
     (ROOT / 'art/validation/solar_source_manifest.json').write_text(json.dumps(records, indent=2) + '\n')
     for record in records:
         print(record['name'], record['dimensions'], record['bytes'])

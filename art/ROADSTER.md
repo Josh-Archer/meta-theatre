@@ -1,5 +1,10 @@
 # Modern Roadster and Starman — October 9, 2026
 
+The current export uses `blender/space_roadster_finish_20261113.blend`.
+Ten material meshes keep independent vertex layouts on Quest. See
+[the runtime asset notes](validation/QUEST_ASSETS.md) for the export steps.
+The original build and its measurements follow below.
+
 The runtime Roadster now follows the modern red design in the user's supplied
 photograph. It was authored, inspected and rendered through the live Blender MCP
 session, then imported and reviewed in the existing Unreal asset lab. The low
