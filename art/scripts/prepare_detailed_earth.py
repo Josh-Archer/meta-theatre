@@ -29,5 +29,12 @@ with Image.open(SOURCE/'8k_earth_clouds.jpg') as image:
     alpha=image.convert('L')
     alpha=alpha.point([round(min(.98,(v/255)**1.02)*255) for v in range(256)])
     cloud=Image.new('RGBA',alpha.size,(255,255,255,0));cloud.putalpha(alpha);cloud.save(OUT/'clouds.png')
-for name in ['day.jpg','night.jpg','ocean.jpg','clouds.png']:shutil.copyfile(OUT/name,RUNTIME/name)
+for name in ['day.jpg','night.jpg','ocean.jpg']:shutil.copyfile(OUT/name,RUNTIME/name)
+# The base deck is white at every texel. Store one white channel and lossless
+# 8-bit alpha in the APK, preserving the full RGBA authoring master.
+runtime_cloud = RUNTIME / 'clouds.png'
+cloud.convert('LA').save(runtime_cloud)
+with Image.open(runtime_cloud) as encoded:
+    if encoded.convert('RGBA').tobytes() != cloud.tobytes():
+        raise ValueError('Cloud PNG must decode to the original RGBA texels')
 print('Earth: native 8K day/city/cloud detail, 4K ocean and terrain normals')

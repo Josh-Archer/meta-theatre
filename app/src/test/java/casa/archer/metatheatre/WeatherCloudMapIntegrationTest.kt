@@ -43,6 +43,25 @@ class WeatherCloudMapIntegrationTest {
         north.recycle(); east.recycle()
     }
 
+    @Test fun packagedCloudAlphaMatchesTheOriginal8KMaster() {
+        val assets = RuntimeEnvironment.getApplication().assets
+        val bitmap = assets.open("earth/clouds.png").use { BitmapFactory.decodeStream(it)!! }
+        try {
+            assertEquals(Bitmap.Config.ARGB_8888, bitmap.config)
+            val row = IntArray(bitmap.width)
+            val alpha = ByteArray(bitmap.width)
+            val crc = CRC32()
+            for (y in 0 until bitmap.height) {
+                bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                for (x in row.indices) alpha[x] = (row[x] ushr 24).toByte()
+                crc.update(alpha)
+            }
+            assertEquals(0x1e684931L, crc.value)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     @Test fun packagedEarthMapsUseTheOriginal8KDetailIncludingClouds() {
         val assets=RuntimeEnvironment.getApplication().assets
         fun size(name:String):Pair<Int,Int>{
