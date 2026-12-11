@@ -53,3 +53,24 @@ UVs of textureless primitives (1,262,484 to 1,048,724 bytes). Every slot is now 
 Pruned output was compared with the raw export: all POSITION/NORMAL/TEXCOORD/TANGENT/index buffers, image bytes,
 material factors and texture/sampler bindings are identical. `fix_glb_tangents.py` is not cleanup; it repairs 62
 zero-length tangents that the validator flags as errors.
+
+## Lossless check script
+
+`node art/scripts/compare_iss_glb.cjs <before.glb> [after.glb]` (no dependencies; default after is
+`app/src/main/assets/iss.glb`) fails if the new asset lost triangles, dimensions, material slots, slot names, texture
+bindings, or the photovoltaic UV layout. Geometry is compared per primitive as an order-independent hash of
+triangle positions, so vertex splitting at the new UV seams does not hide or cause differences. Get the pre-change
+asset with `git show dfb8ffb~1:app/src/main/assets/iss.glb | git lfs smudge > /tmp/iss_before.glb`.
+
+Result for #26 (before = `dfb8ffb~1`, after = current `iss.glb`):
+
+| Primitive (slot) | Triangles | Position-triangle hash | UV hash |
+| --- | --- | --- | --- |
+| 0 blanket | 14,312 -> 14,312 | identical | changed (re-projected, intended) |
+| 1 aluminium | 8,718 -> 8,718 | identical | changed (intended) |
+| 2 gold | 13,144 -> 13,144 | identical | changed (intended) |
+| 3 photovoltaic | 1,691 -> 1,691 | identical | identical |
+
+Total 37,865 triangles, dimensions 109 x 14.6442 x 71.6554 (glTF axes), 4 slots / 4 draw calls, images 1 -> 12.
+`gltf-transform prune` on the current asset is a no-op (4,224,428 bytes in and out), so nothing droppable remains.
+gltf-validator: 0 errors, 0 warnings, 0 infos.
