@@ -196,6 +196,9 @@ fn filename_hints(path: Option<&str>) -> FilenameHints {
     let mut is_3d = false;
     let mut projection: Option<StereoProjection> = None;
     let mut fisheye = false;
+    // Previous token, so split spellings like `Full-SBS` / `Half.OU` resolve
+    // to explicit packing instead of the generic (half) fallback.
+    let mut prev: &str = "";
 
     let mut i = 0;
     while i < bytes.len() {
@@ -211,13 +214,17 @@ fn filename_hints(path: Option<&str>) -> FilenameHints {
         let underscore = start > 0 && bytes[start - 1] == b'_';
 
         if explicit.is_none() {
-            explicit = match token {
-                "hsbs" => Some(StereoFormat::HalfSideBySide),
-                "fsbs" => Some(StereoFormat::FullSideBySide),
-                "hou" | "htab" => Some(StereoFormat::HalfOverUnder),
-                "fou" | "ftab" => Some(StereoFormat::FullOverUnder),
-                "mvc" => Some(StereoFormat::Mvc),
-                "mvhevc" => Some(StereoFormat::MvHevc),
+            explicit = match (prev, token) {
+                (_, "hsbs" | "halfsbs") | ("half", "sbs") => Some(StereoFormat::HalfSideBySide),
+                (_, "fsbs" | "fullsbs") | ("full", "sbs") => Some(StereoFormat::FullSideBySide),
+                (_, "hou" | "htab" | "halfou" | "halftab") | ("half", "ou" | "tab") => {
+                    Some(StereoFormat::HalfOverUnder)
+                }
+                (_, "fou" | "ftab" | "fullou" | "fulltab") | ("full", "ou" | "tab") => {
+                    Some(StereoFormat::FullOverUnder)
+                }
+                (_, "mvc") => Some(StereoFormat::Mvc),
+                (_, "mvhevc") => Some(StereoFormat::MvHevc),
                 _ => None,
             };
         }
@@ -243,6 +250,7 @@ fn filename_hints(path: Option<&str>) -> FilenameHints {
                 _ => None,
             };
         }
+        prev = token;
     }
 
     let stereo = explicit.or(generic).or(if is_3d {
@@ -537,6 +545,80 @@ mod tests {
                 StereoProjection::Fisheye
             );
         }
+    }
+
+    #[test]
+    fn split_full_and_half_packing_tags_are_explicit() {
+        let cases = [
+            (
+                "Avatar.2009.3D.Full-SBS.1080p.mkv",
+                StereoFormat::FullSideBySide,
+            ),
+            ("Avatar.2009.3D.Full.SBS.mkv", StereoFormat::FullSideBySide),
+            ("Avatar 2009 3D Full SBS.mkv", StereoFormat::FullSideBySide),
+            ("Avatar_3D_Full_SBS.mkv", StereoFormat::FullSideBySide),
+            ("Avatar.3D.FullSBS.mkv", StereoFormat::FullSideBySide),
+            ("Avatar.3D.Half-SBS.mkv", StereoFormat::HalfSideBySide),
+            ("Avatar.3D.HalfSBS.mkv", StereoFormat::HalfSideBySide),
+            ("Avatar.3D.Full-OU.mkv", StereoFormat::FullOverUnder),
+            ("Avatar.3D.Full.TAB.mkv", StereoFormat::FullOverUnder),
+            ("Avatar.3D.FullOU.mkv", StereoFormat::FullOverUnder),
+            ("Avatar.3D.FullTAB.mkv", StereoFormat::FullOverUnder),
+            ("Avatar 3D Half-OU.mkv", StereoFormat::HalfOverUnder),
+            ("Avatar.3D.HalfTAB.mkv", StereoFormat::HalfOverUnder),
+        ];
+        for (name, expected) in cases {
+            let detected = detect_stereo(None, Some(name), NO_STREAMS);
+            assert_eq!(detected.format, expected, "{name}");
+            assert_eq!(detected.source, DetectionSource::Filename, "{name}");
+        }
+    }
+
+    #[test]
+    fn full_or_half_must_directly_precede_the_packing_tag() {
+        // `Full` belongs to `Full HD` here, not to the packing tag.
+        assert_eq!(
+            detect_stereo(None, Some("Movie.Full.HD.SBS.mkv"), NO_STREAMS).format,
+            StereoFormat::HalfSideBySide
+        );
+        assert_eq!(
+            detect_stereo(None, Some("Movie.SBS.Full.mkv"), NO_STREAMS).format,
+            StereoFormat::HalfSideBySide
+        );
+        // A word that merely starts with `full` is not a packing prefix.
+        assert_eq!(
+            detect_stereo(None, Some("Fullmetal.3D.mkv"), NO_STREAMS).format,
+            StereoFormat::Unspecified3d
+        );
+    }
+
+    #[test]
+    fn split_tags_keep_eye_order_and_jellyfin_precedence() {
+        let rl = detect_stereo(None, Some("/m/Movie.3D.Full-SBS.RL.mkv"), NO_STREAMS);
+        assert_eq!(rl.format, StereoFormat::FullSideBySide);
+        assert_eq!(rl.eye_order, EyeOrder::RightLeft);
+
+        let bt = detect_stereo(None, Some("/m/Movie.3D.Full-OU.BT.mkv"), NO_STREAMS);
+        assert_eq!(bt.format, StereoFormat::FullOverUnder);
+        assert_eq!(bt.eye_order, EyeOrder::BottomTop);
+
+        let jf = detect_stereo(
+            Some("HalfSideBySide"),
+            Some("/m/Movie.Full-SBS.mkv"),
+            NO_STREAMS,
+        );
+        assert_eq!(jf.format, StereoFormat::HalfSideBySide);
+        assert_eq!(jf.source, DetectionSource::Jellyfin);
+
+        // First explicit tag still wins, split or packed.
+        assert_eq!(
+            detect_stereo(None, Some("Movie.Full-OU.HSBS.mkv"), NO_STREAMS).format,
+            StereoFormat::FullOverUnder
+        );
+        assert_eq!(
+            detect_stereo(None, Some("Movie.HSBS.Full-OU.mkv"), NO_STREAMS).format,
+            StereoFormat::HalfSideBySide
+        );
     }
 
     #[test]
