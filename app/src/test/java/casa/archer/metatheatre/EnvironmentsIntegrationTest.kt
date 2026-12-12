@@ -85,6 +85,18 @@ class EnvironmentsIntegrationTest {
     }
 
     @Test
+    fun chairBackStaysBehindTheViewerWhenTheSeatSwivels() {
+        for (yaw in listOf(0f, 45f, -90f, 180f, 270f)) {
+            val pose = chairPose(yaw)
+            val forward = Quaternion(pitch = 0f, yaw = yaw, roll = 0f) * Vector3(0f, 0f, 1f)
+            val back = pose * Vector3(0f, 0f, -0.4f)
+            assertTrue(back.dot(forward) < 0f)
+            assertEquals(.12f, pose.t.dot(forward), .00001f)
+            assertEquals(.39f, pose.t.y, .00001f)
+        }
+    }
+
+    @Test
     fun perSceneSettingsPersistSeparatelyAndIndependently() {
         val context = RuntimeEnvironment.getApplication()
         val state = TheatreState(context)
@@ -125,6 +137,24 @@ class EnvironmentsIntegrationTest {
 
         state.currentLocation = TheatreLocation.SPACESHIP_CABIN
         assertEquals(5.0f, state.screenSize().width, 0.01f)
+    }
+
+    @Test
+    fun savedScreensKeepTheirOrientationAfterReloadAndSeatChanges() {
+        val context = RuntimeEnvironment.getApplication()
+        val state = TheatreState(context)
+        val rotations = mapOf(
+            TheatreLocation.EARTH_ORBIT to Quaternion(pitch = 12f, yaw = 173f, roll = -6f),
+            TheatreLocation.SPACESHIP_CABIN to Quaternion(),
+        )
+        for ((location, rotation) in rotations) {
+            val pose = Pose(Vector3(0f, 1.5f, 3f), rotation)
+            state.saveScreenPose(pose, location)
+            val reloaded = TheatreState(context)
+            assertEquals(pose, reloaded.sceneSettings(location).screenPose)
+            reloaded.saveSeat(SeatSetting(yaw = 180f), location)
+            assertEquals(pose, TheatreState(context).sceneSettings(location).screenPose)
+        }
     }
 
     @Test

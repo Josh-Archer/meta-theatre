@@ -41,8 +41,8 @@ internal class EarthSpinGesture {
         return EarthSpinInput(owned, hover, degrees)
     }
     companion object {
-        /** Follow the grabbed surface; the apparent rotation reverses between polar viewpoints. */
+        /** Positive geographic spin uses negative SDK yaw. Follow the grabbed surface at either pole. */
         fun direction(earth: Pose, normal: Vector3, right: Vector3): Float =
-            if ((earth.q * Vector3(0f, 1f, 0f)).cross(normal).dot(right) >= 0f) 1f else -1f
+            if (normal.cross(earth.q * Vector3(0f, 1f, 0f)).dot(right) >= 0f) 1f else -1f
     }
 }

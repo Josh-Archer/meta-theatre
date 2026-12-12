@@ -1,7 +1,6 @@
 package casa.archer.metatheatre
 
 import com.meta.spatial.core.Pose
-import com.meta.spatial.core.Quaternion
 import com.meta.spatial.core.Vector3
 import kotlin.math.acos
 import kotlin.math.min
@@ -40,12 +39,10 @@ internal data class EarthViewSample(val center: FloatArray, val distance: Float,
 internal object EarthDetailFrames {
     /** Viewer direction in the surface mesh's local frame. +Z is the authored front. */
     fun sample(frame: Pose, spinDegrees: Float, viewer: Vector3, zoom: Float): EarthViewSample {
-        val spin = Quaternion(pitch = 0f, yaw = spinDegrees, roll = 0f)
-        val rotation = (frame.q * EarthRenderer.orientation() * spin).normalize()
-        val earthCenter = frame * EarthRenderer.CENTER
-        val offset = viewer - earthCenter
+        val earth = EarthExploration.renderPose(frame, spinDegrees)
+        val offset = viewer - earth.t
         val distance = offset.length()
-        val local = rotation.inverse() * offset
+        val local = earth.q.normalize().inverse() * offset
         val length = local.length()
         val center = if (length > 1e-4f) floatArrayOf(local.x / length, local.y / length, local.z / length)
         else floatArrayOf(0f, 0f, 1f)

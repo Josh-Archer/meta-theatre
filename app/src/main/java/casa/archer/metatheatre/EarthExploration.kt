@@ -109,13 +109,15 @@ internal class EarthExploration(private val now: () -> Instant = Instant::now) {
     }
 
     fun observer(): Vector3 = EarthRenderer.CENTER + EarthRenderer.orientation() * normal() * distance
+    // Geographic east is -X in the Spatial SDK mesh. The observer and north tangent
+    // use the same longitude so the horizon stays upright at both poles.
     private fun normal(): Vector3 {
-        val lat = Math.toRadians(latitude.toDouble()); val lon = Math.toRadians(longitude.toDouble())
+        val lat = Math.toRadians(latitude.toDouble()); val lon = -Math.toRadians(longitude.toDouble())
         return Vector3((cos(lat) * sin(lon)).toFloat(), sin(lat).toFloat(), (cos(lat) * cos(lon)).toFloat())
     }
     private fun observerFrame(): Pose {
         if (latitude == 0f && longitude == 0f && zoom == 1f) return Pose()
-        val lat = Math.toRadians(latitude.toDouble()); val lon = Math.toRadians(longitude.toDouble())
+        val lat = Math.toRadians(latitude.toDouble()); val lon = -Math.toRadians(longitude.toDouble())
         // Geographic north tangent stays well-defined at the poles; world-up would be singular.
         val north = EarthRenderer.orientation() * Vector3((-sin(lat) * sin(lon)).toFloat(),
             cos(lat).toFloat(), (-sin(lat) * cos(lon)).toFloat())
@@ -140,6 +142,6 @@ internal class EarthExploration(private val now: () -> Instant = Instant::now) {
         val NEAR_CLEARANCE = SpaceVisitors.roadster.distance + SpaceVisitors.radius(SpaceVisitors.roadster)*SpaceVisitors.roadster.displayScale + 2f
         val MAX_ZOOM = minOf(1.5f, BASE_DISTANCE / (EarthRenderer.RADIUS * 1.012f + NEAR_CLEARANCE))
         fun renderPose(frame: Pose, spin: Float) = Pose(frame * EarthRenderer.CENTER,
-            frame.q * EarthRenderer.orientation() * Quaternion(pitch = 0f, yaw = spin, roll = 0f))
+            frame.q * EarthRenderer.orientation() * Quaternion(pitch = 0f, yaw = -spin, roll = 0f))
     }
 }
