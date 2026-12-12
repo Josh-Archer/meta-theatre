@@ -133,6 +133,9 @@ class TheatreActivity : AppSystemActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // VrApi checks the window from a worker as soon as the Spatial SDK starts.
+        // Inflate the decor on main first so that check cannot race Activity.performCreate.
+        window.decorView
         super.onCreate(savedInstanceState)
         val diagnostic = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
             listOf("metatheatre.test_video", "metatheatre.test_weather", "metatheatre.test_earth_controls",
