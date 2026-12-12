@@ -128,6 +128,24 @@ class EnvironmentsIntegrationTest {
     }
 
     @Test
+    fun savedScreensKeepTheirOrientationAfterReloadAndSeatChanges() {
+        val context = RuntimeEnvironment.getApplication()
+        val state = TheatreState(context)
+        val rotations = mapOf(
+            TheatreLocation.EARTH_ORBIT to Quaternion(pitch = 12f, yaw = 173f, roll = -6f),
+            TheatreLocation.SPACESHIP_CABIN to Quaternion(),
+        )
+        for ((location, rotation) in rotations) {
+            val pose = Pose(Vector3(0f, 1.5f, 3f), rotation)
+            state.saveScreenPose(pose, location)
+            val reloaded = TheatreState(context)
+            assertEquals(pose, reloaded.sceneSettings(location).screenPose)
+            reloaded.saveSeat(SeatSetting(yaw = 180f), location)
+            assertEquals(pose, TheatreState(context).sceneSettings(location).screenPose)
+        }
+    }
+
+    @Test
     fun resetSceneSettingsRestoresPresetsForTargetEnvironmentOnly() {
         val context = RuntimeEnvironment.getApplication()
         val state = TheatreState(context)
