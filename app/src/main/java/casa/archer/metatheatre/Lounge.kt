@@ -69,30 +69,38 @@ internal fun defaultSceneSettings(location: TheatreLocation): SceneSettings = Sc
     seat = defaultSeatSetting(location),
 )
 
-fun buildLocation(location: TheatreLocation): List<Entity> {
-    return when (location) {
-        TheatreLocation.EARTH_ORBIT -> buildEarthOrbit()
-        TheatreLocation.SPACESHIP_CABIN -> buildSpaceshipCabin()
+/** The chair swivels around its fixed floor anchor. Looking around or teleporting never moves it. */
+internal fun chairPose(yaw: Float): Pose {
+    val turn = Quaternion(pitch = 0f, yaw = yaw, roll = 0f)
+    return Pose(turn * Vector3(0f, 0.39f, 0.12f), turn)
+}
+
+internal class LocationEntities(private val chair: Entity, private val cabin: Entity?) {
+    fun turnChair(yaw: Float) = chair.setComponent(Transform(chairPose(yaw)))
+
+    fun destroy() {
+        chair.destroy()
+        cabin?.destroy()
     }
 }
 
-private fun buildEarthOrbit(): List<Entity> {
-    return listOf(chair())
-}
-
-private fun buildSpaceshipCabin(): List<Entity> {
-    return listOf(chair(), hull())
-}
+internal fun buildLocation(location: TheatreLocation, yaw: Float = 0f) = LocationEntities(
+    chair(yaw),
+    when (location) {
+        TheatreLocation.EARTH_ORBIT -> null
+        TheatreLocation.SPACESHIP_CABIN -> hull()
+    },
+)
 
 internal val CHAIR_URI = "lounge_chair.glb".toUri()
 internal val HULL_URI = "hull.glb".toUri()
 
-private fun chair(): Entity {
+private fun chair(yaw: Float): Entity {
     // Mesh is already chair-sized. Bottom at y=-0.39, backrest toward -Z.
     return Entity.create(
         Mesh(CHAIR_URI, hittable = MeshCollision.NoCollision),
         Scale(Vector3(1f, 1f, 1f)),
-        Transform(Pose(Vector3(0f, 0.39f, 0.12f))),
+        Transform(chairPose(yaw)),
     )
 }
 

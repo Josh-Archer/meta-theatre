@@ -85,6 +85,18 @@ class EnvironmentsIntegrationTest {
     }
 
     @Test
+    fun chairBackStaysBehindTheViewerWhenTheSeatSwivels() {
+        for (yaw in listOf(0f, 45f, -90f, 180f, 270f)) {
+            val pose = chairPose(yaw)
+            val forward = Quaternion(pitch = 0f, yaw = yaw, roll = 0f) * Vector3(0f, 0f, 1f)
+            val back = pose * Vector3(0f, 0f, -0.4f)
+            assertTrue(back.dot(forward) < 0f)
+            assertEquals(.12f, pose.t.dot(forward), .00001f)
+            assertEquals(.39f, pose.t.y, .00001f)
+        }
+    }
+
+    @Test
     fun perSceneSettingsPersistSeparatelyAndIndependently() {
         val context = RuntimeEnvironment.getApplication()
         val state = TheatreState(context)
