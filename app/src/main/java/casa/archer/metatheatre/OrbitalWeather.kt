@@ -35,7 +35,7 @@ internal data class WeatherPlace(val latitude: Double, val longitude: Double) {
         fun viewed(earth: Pose, viewer: Vector3): WeatherPlace {
             val local = (earth.q.inverse() * (viewer - earth.t).normalize()).normalize()
             return WeatherPlace(Math.toDegrees(asin(local.y.toDouble().coerceIn(-1.0, 1.0))),
-                wrap(-100.0 + Math.toDegrees(atan2(local.x.toDouble(), local.z.toDouble()))))
+                wrap(EarthLighting.CENTER_LONGITUDE - Math.toDegrees(atan2(local.x.toDouble(), local.z.toDouble()))))
         }
         fun wrap(degrees: Double) = ((degrees + 180) % 360 + 360) % 360 - 180
         /** 49 readings span the visible hemisphere. Tangent construction also works at both poles. */

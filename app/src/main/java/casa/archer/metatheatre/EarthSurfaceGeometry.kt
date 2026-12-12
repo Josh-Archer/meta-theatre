@@ -7,8 +7,8 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * Authored Earth surface. Vertex positions, normals and UVs are the exported
- * values; a geographic submission may reference a subset but does not move them.
+ * Authored Earth surface in Spatial SDK coordinates. A geographic submission
+ * selects a subset without changing the shape, normals or texture mapping.
  */
 internal class EarthSurfaceGeometry(
     val positions: FloatArray,
@@ -70,9 +70,17 @@ internal class EarthSurfaceGeometry(
             val binStart = header.position()
             val primitive = json.array("meshes").obj(0).array("primitives").obj(0)
             val attributes = primitive.obj("attributes")
+            // SceneMesh.loadLocalFile reflects glTF's X axis. TriangleMesh takes SDK coordinates
+            // directly. Convert positions and normals together once, before selecting a visible cap.
+            // Flipping triangle indices alone would mirror geography relative to the cloud layer.
+            fun spatialVectors(name: String): FloatArray {
+                val values = readFloats(json, bytes, binStart, attributes.integer(name), 3)
+                for (i in values.indices step 3) values[i] = -values[i]
+                return values
+            }
             return EarthSurfaceGeometry(
-                readFloats(json, bytes, binStart, attributes.integer("POSITION"), 3),
-                readFloats(json, bytes, binStart, attributes.integer("NORMAL"), 3),
+                spatialVectors("POSITION"),
+                spatialVectors("NORMAL"),
                 readFloats(json, bytes, binStart, attributes.integer("TEXCOORD_0"), 2),
                 readIndices(json, bytes, binStart, primitive.integer("indices")),
             )

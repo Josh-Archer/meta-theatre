@@ -36,6 +36,33 @@ class EarthDetailSubmissionTest {
         }
     }
 
+    @Test fun spatialMeshFacesTheViewerAndMatchesTheTextureGeography() {
+        fun vector(data: FloatArray, vertex: Int) =
+            Vector3(data[vertex * 3], data[vertex * 3 + 1], data[vertex * 3 + 2])
+
+        // TriangleMesh uses a left-handed frame. Reversing indices alone would leave east and west swapped.
+        for (i in mesh.indices.indices step 3) {
+            val a = vector(mesh.positions, mesh.indices[i])
+            val b = vector(mesh.positions, mesh.indices[i + 1])
+            val c = vector(mesh.positions, mesh.indices[i + 2])
+            assertTrue("Back-facing Earth triangle at $i", (b - a).cross(c - a).dot(a) < 0f)
+        }
+        val earth = Pose()
+        for (i in 0 until mesh.vertexCount) {
+            val point = vector(mesh.positions, i)
+            assertTrue("Reversed normal at $i", point.dot(vector(mesh.normals, i)) > .999f)
+            // At the poles all texture meridians converge.
+            if (kotlin.math.abs(point.y) >= .999f) continue
+            val place = WeatherPlace.viewed(earth, point)
+            val longitude = mesh.uvs[i * 2] * 360.0 - 180.0
+            val latitude = 90.0 - mesh.uvs[i * 2 + 1] * 180.0
+            assertEquals(latitude, place.latitude, .001)
+            assertEquals(0.0, WeatherPlace.wrap(longitude - place.longitude), .001)
+            val east = Math.toRadians(longitude - EarthLighting.CENTER_LONGITUDE)
+            assertEquals(-cos(Math.toRadians(latitude)) * sin(east), point.x.toDouble(), .00001)
+        }
+    }
+
     @Test fun seatPolesDatelineAndHorizonKeepAuthoredDensityAndBlendTheMargin() {
         val seatSample = EarthDetailFrames.sample(Pose(), 0f, EarthRenderer.SEAT_EYE, 1f)
         assertDirection(floatArrayOf(0f, 0f, 1f), seatSample.center)
