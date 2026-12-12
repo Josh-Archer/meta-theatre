@@ -34,7 +34,19 @@ internal class WatchHistory(entries: List<Bookmark> = emptyList(), active: Movie
         if (ended && active == key) active = null
     }
     fun importRecent(entries: List<Bookmark>) {
-        for (entry in entries) if (entry.lastPlayedAtMs > (records[entry.key]?.lastPlayedAtMs ?: 0)) records[entry.key] = entry
+        for (entry in entries) {
+            val local = records[entry.key]
+            if (entry.lastPlayedAtMs <= (local?.lastPlayedAtMs ?: 0)) continue
+            // Remote metadata can be sparse (unknown duration, poster stripped); keep what we already know.
+            records[entry.key] = if (local == null) entry else entry.copy(
+                title = entry.title.ifEmpty { local.title },
+                subtitle = entry.subtitle.ifEmpty { local.subtitle },
+                type = entry.type.ifEmpty { local.type },
+                posterKey = entry.posterKey.ifEmpty { local.posterKey },
+                durationMs = if (entry.durationMs > 0) entry.durationMs else local.durationMs,
+            )
+        }
+        if (active?.let { records[it]?.completed } != false) active = null
         trim()
     }
     fun clear() { records.clear(); active = null }
