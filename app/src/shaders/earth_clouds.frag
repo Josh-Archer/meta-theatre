@@ -23,19 +23,26 @@ void main() {
     vec3 billow = normalize(frame * normalize(vec3(gradient * (1.3 + profile.x * 2.2), 1.0)));
     vec3 sun = localSun();
     float elevation = dot(normal, sun);
-    float daylight = dayWeight(elevation);
+    // Higher decks still catch the sun beyond the surface terminator.
+    float sunset = elevation + 0.018 + 0.047 * profile.x;
+    float daylight = dayWeight(sunset);
     vec2 offset = cloudSunOffset(sun, frame, elevation) * (0.4 + profile.x);
     float ahead = texture(cloudMap, earth.uv + offset * 0.45).a;
     float farAhead = texture(cloudMap, earth.uv + offset).a;
     float selfShadow = exp(-(max(ahead - density, 0.0) * 2.0 + max(farAhead - density, 0.0) * 1.5));
     float direct = max(dot(billow, sun), 0.0) * selfShadow;
     float multipleScattering = 0.18 + 0.16 * (1.0 - exp(-density * 2.0));
-    float lighting = 0.002 + daylight * (multipleScattering + 0.78 * direct);
-    vec3 color = mix(vec3(0.68, 0.76, 0.90), vec3(1.0), clamp(direct + 0.35, 0.0, 1.0)) * lighting;
+    // Low-angle sunlight crosses more air. Keep the indirect light cool
+    // while exposed cloud tops warm and the shadowed sides turn blue.
+    float lowSun = 1.0 - smoothstep(-0.045, 0.25, sunset);
+    vec3 sunlight = mix(vec3(1.0), vec3(1.0, 0.43, 0.18), lowSun);
+    vec3 diffuseSky = vec3(0.55, 0.70, 0.96) * multipleScattering * (1.0 - 0.70 * lowSun);
+    vec3 color = vec3(0.0012, 0.0018, 0.0032)
+        + daylight * (diffuseSky + sunlight * (0.84 * direct + 0.065));
     // Forward scattering at thin edges gives sunlit cirrus and storm anvils a soft silver lining.
     float forwardScatter = pow(max(dot(localView(), -sun), 0.0), 12.0);
     color += vec3(0.55, 0.62, 0.72) * forwardScatter * (1.0 - density) * daylight * (0.25 + profile.y * 0.3);
-    color += vec3(0.075, 0.022, 0.005) * exp(-abs(elevation) * 24.0);
+    color += vec3(0.12, 0.033, 0.007) * exp(-abs(sunset) * 26.0) * selfShadow;
     float opticalOpacity = (1.0 - exp(-density * (2.4 + profile.y * 0.9))) * 0.96;
     outColor = vec4(color, opticalOpacity);
 }
