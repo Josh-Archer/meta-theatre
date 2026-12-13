@@ -111,7 +111,7 @@ jobs:
           unzip -l "$apk" > "$RUNNER_TEMP/apk.txt"
           grep -q ' lib/arm64-v8a/libtheatre_core.so$' "$RUNNER_TEMP/apk.txt"
           # An LFS pointer is ~130 bytes; the real hull is megabytes.
-          awk '$4 == "assets/hull.glb" { found = 1; if ($1 < 100000) exit 1 } END { exit !found }' "$RUNNER_TEMP/apk.txt"
+          awk '$4 == "assets/hull.glb" && $1 >= 100000 { real = 1 } END { exit !real }' "$RUNNER_TEMP/apk.txt"
       - name: Upload the debug APK
         if: ${{ github.event_name == 'push' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
