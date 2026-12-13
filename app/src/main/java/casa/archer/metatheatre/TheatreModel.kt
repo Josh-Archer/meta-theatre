@@ -50,7 +50,16 @@ data class JellyfinForm(
     val username: String = "",
     val password: String = "",
     val field: JellyfinField = JellyfinField.SERVER,
+    /** The user has been warned that this http server gets the password unencrypted and chose to send it. */
+    val passwordOverHttpConfirmed: Boolean = false,
 ) {
+    /** The server URL as typed is plain http, so a password sent to it is readable on the network. */
+    val cleartext: Boolean get() = jellyfinIsCleartext(serverUrl)
+
+    /** Password sign-in is held back until the user confirms sending it unencrypted. */
+    val needsHttpConfirmation: Boolean get() = cleartext && !passwordOverHttpConfirmed
+
+
     fun value(forField: JellyfinField): String = when (forField) {
         JellyfinField.SERVER -> serverUrl
         JellyfinField.USERNAME -> username
@@ -58,9 +67,22 @@ data class JellyfinForm(
     }
 
     fun with(forField: JellyfinField, value: String): JellyfinForm = when (forField) {
-        JellyfinField.SERVER -> copy(serverUrl = value)
+        // A confirmation covers the server it was given for, not whatever is typed next.
+        JellyfinField.SERVER -> copy(serverUrl = value, passwordOverHttpConfirmed = false)
         JellyfinField.USERNAME -> copy(username = value)
         JellyfinField.PASSWORD -> copy(password = value)
+    }
+}
+
+/** Sign-in panel wording that depends on whether the server URL is encrypted. */
+internal object JellyfinSignInText {
+    const val SERVER_PLACEHOLDER = "https://jellyfin.example.com"
+    const val HTTP_WARNING = "Not encrypted (http). Use Quick Connect to keep your password private."
+    const val HTTP_CONFIRM = "Your password will be sent unencrypted. Press Send password anyway to continue."
+    fun signInLabel(form: JellyfinForm): String = when {
+        !form.cleartext -> "Sign in"
+        form.passwordOverHttpConfirmed -> "Send password anyway"
+        else -> "Sign in over HTTP"
     }
 }
 
@@ -168,7 +190,7 @@ class TheatreModel(
         SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, error ->
             Log.e(TAG, "browse failed (${error.javaClass.simpleName})")
             loading.value = false
-            this.error.value = (error as? PlexException)?.message ?: "Couldn't connect. Try again."
+            this.error.value = userMessage(error) ?: "Couldn't connect. Try again."
         },
     )
 
@@ -272,6 +294,7 @@ class TheatreModel(
         jellyfinForm.value = jellyfinForm.value.copy(
             serverUrl = jellyfin.session?.serverUrl ?: jellyfinForm.value.serverUrl,
             password = "",
+            passwordOverHttpConfirmed = false,
         )
         show(Browse.JellyfinSignIn)
     }
@@ -293,7 +316,7 @@ class TheatreModel(
                     LibraryKeyboardKey.Backspace -> jellyfinForm.value =
                         jellyfinForm.value.let { it.with(it.field, it.value(it.field).dropLast(1)) }
                     LibraryKeyboardKey.Space -> jellyfinAppend(' ')
-                    LibraryKeyboardKey.Done -> submitJellyfinSignIn()
+                    LibraryKeyboardKey.Done -> jellyfinDone()
                     null -> Unit
                 }
                 return true
@@ -316,7 +339,7 @@ class TheatreModel(
             LibraryKeyboardKey.Backspace -> jellyfinForm.value =
                 jellyfinForm.value.let { it.with(it.field, it.value(it.field).dropLast(1)) }
             LibraryKeyboardKey.Space -> jellyfinAppend(' ')
-            LibraryKeyboardKey.Done -> submitJellyfinSignIn()
+            LibraryKeyboardKey.Done -> jellyfinDone()
         }
     }
 
@@ -330,8 +353,30 @@ class TheatreModel(
         jellyfinForm.value = form.with(form.field, form.value(form.field) + character)
     }
 
+    /**
+     * The keyboard's Done key. Over https it signs in with the password as before. Over http
+     * the default is Quick Connect, which never sends the password; a typed password goes to
+     * the same warn-then-confirm step as the sign-in button instead of being dropped.
+     */
+    private fun jellyfinDone() {
+        val form = jellyfinForm.value
+        if (form.needsHttpConfirmation && form.password.isEmpty()) startJellyfinQuickConnect()
+        else submitJellyfinSignIn()
+    }
+
+    /**
+     * Password sign-in. For an http server the first press only arms the confirmation (the
+     * panel shows the warning and relabels the button); the password is sent on the next press.
+     */
     fun submitJellyfinSignIn() {
         val form = jellyfinForm.value
+        if (form.needsHttpConfirmation) {
+            jellyfinJob?.cancel()
+            loading.value = false
+            error.value = null
+            jellyfinForm.value = form.copy(passwordOverHttpConfirmed = true)
+            return
+        }
         jellyfinJob?.cancel()
         error.value = null
         loading.value = true
@@ -345,7 +390,7 @@ class TheatreModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (problem: Exception) {
-                error.value = (problem as? JellyfinException)?.message ?: "Couldn't sign in to Jellyfin."
+                error.value = userMessage(problem) ?: "Couldn't sign in to Jellyfin."
             } finally {
                 loading.value = false
             }
@@ -378,7 +423,7 @@ class TheatreModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (problem: Exception) {
-                error.value = (problem as? JellyfinException)?.message ?: "Couldn't start Quick Connect."
+                error.value = userMessage(problem) ?: "Couldn't start Quick Connect."
                 if (browse.value is Browse.JellyfinLinking) show(Browse.JellyfinSignIn, replace = true)
             } finally {
                 loading.value = false
@@ -1074,8 +1119,7 @@ class TheatreModel(
             } catch (error: Exception) {
                 Log.e(TAG, "$fallback (${error.javaClass.simpleName})")
                 if (generation == workGeneration) {
-                    this@TheatreModel.error.value = (error as? PlexException)?.message
-                        ?: (error as? JellyfinException)?.message ?: fallback
+                    this@TheatreModel.error.value = userMessage(error) ?: fallback
                     plexReconnectAvailable.value = true
                     plexLinkRequired.value = (error as? PlexException)?.failure == PlexFailure.ACCOUNT_AUTH
                 }
@@ -1175,9 +1219,9 @@ class TheatreModel(
         refreshFilteredBrowse()
     }
 
-    private fun redact(text: String): String {
-        return text.replace(Regex("(?i)(X-Plex-Token=)[^&\\s\"]+"), "$1***")
-    }
+    /** Text for the panel's error line: the service's own message with any token masked. */
+    private fun userMessage(error: Throwable): String? =
+        ((error as? PlexException)?.message ?: (error as? JellyfinException)?.message)?.let(::redactSecrets)
 
     private companion object {
         const val TAG = "Theatre"

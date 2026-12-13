@@ -80,8 +80,16 @@ class FakeAndroidKeyStore private constructor() : Provider(NAME, 1.0, "Test stan
         /** The spec the app last generated a key with, for asserting how the key is protected. */
         @Volatile var lastSpec: KeyGenParameterSpec? = null
 
+        /**
+         * `Security` is JVM-wide but each Robolectric sandbox (SDK level, graphics mode) loads its
+         * own copy of this class and of `KeyGenParameterSpec`. A provider left by another sandbox
+         * cannot accept this sandbox's spec, so it is replaced rather than reused.
+         */
         fun install() {
-            if (Security.getProvider(NAME) == null) Security.addProvider(FakeAndroidKeyStore())
+            val current = Security.getProvider(NAME)
+            if (current?.javaClass?.classLoader === FakeAndroidKeyStore::class.java.classLoader) return
+            if (current != null) Security.removeProvider(NAME)
+            Security.addProvider(FakeAndroidKeyStore())
         }
 
         /** Loses every key, as a factory reset or a restore onto another headset does. */

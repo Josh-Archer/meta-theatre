@@ -56,6 +56,7 @@ private val Muted = Color(0xFFB7C0CC)
 private val Panel = Color(0xFF12161E)
 private val Card = Color(0xFF1C2430)
 private val Accent = Color(0xFFD7B56D)
+private val Warning = Color(0xFFFFC46B)
 private val Zone = Color(0xFF2A3342)
 
 @Composable
@@ -722,6 +723,10 @@ private fun JellyfinSignInScreen(model: TheatreModel) {
             when {
                 error != null -> Text(error!!, color = Color(0xFFFFB4A8), fontSize = 20.sp, maxLines = 2)
                 loading -> Text("Loading…", color = Muted, fontSize = 20.sp)
+                form.cleartext -> Text(
+                    if (form.passwordOverHttpConfirmed) JellyfinSignInText.HTTP_CONFIRM else JellyfinSignInText.HTTP_WARNING,
+                    color = Warning, fontSize = 20.sp, maxLines = 2,
+                )
             }
         }
         JellyfinField.entries.forEachIndexed { index, field ->
@@ -740,17 +745,17 @@ private fun JellyfinSignInScreen(model: TheatreModel) {
             ) {
                 Text(
                     when (field) {
-                        JellyfinField.SERVER -> "Server URL"
+                        JellyfinField.SERVER -> if (form.cleartext) "Server URL · not encrypted" else "Server URL"
                         JellyfinField.USERNAME -> "Username"
                         JellyfinField.PASSWORD -> "Password"
                     },
-                    color = Muted, fontSize = 16.sp,
+                    color = if (field == JellyfinField.SERVER && form.cleartext) Warning else Muted, fontSize = 16.sp,
                 )
                 val value = form.value(field)
                 Text(
                     when {
                         field == JellyfinField.PASSWORD && value.isNotEmpty() -> "•".repeat(value.length.coerceAtMost(32))
-                        value.isEmpty() && field == JellyfinField.SERVER -> "http://192.168.1.10:8096"
+                        value.isEmpty() && field == JellyfinField.SERVER -> JellyfinSignInText.SERVER_PLACEHOLDER
                         value.isEmpty() -> ""
                         else -> value
                     },
@@ -764,8 +769,10 @@ private fun JellyfinSignInScreen(model: TheatreModel) {
                 .offset(y = (JellyfinSignInLayout.ACTION_TOP * PosterGrid.PANEL_DP).dp)
                 .height(((JellyfinSignInLayout.ACTION_BOTTOM - JellyfinSignInLayout.ACTION_TOP) * PosterGrid.PANEL_DP).dp),
         ) {
-            ZoneButton("Sign in", Modifier.fillMaxHeight().weight(1f)) { model.submitJellyfinSignIn() }
-            ZoneButton("Quick Connect", Modifier.fillMaxHeight().weight(1f)) { model.startJellyfinQuickConnect() }
+            // Positions are fixed (TheatreModel.jellyfinPress splits the row at x = 0.5); only
+            // the label and emphasis change, so the buttons never move under the ray.
+            ZoneButton(JellyfinSignInText.signInLabel(form), Modifier.fillMaxHeight().weight(1f)) { model.submitJellyfinSignIn() }
+            ZoneButton("Quick Connect", Modifier.fillMaxHeight().weight(1f), highlighted = form.cleartext) { model.startJellyfinQuickConnect() }
         }
         Column(
             modifier = Modifier.fillMaxWidth()
