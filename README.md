@@ -251,9 +251,16 @@ capture its presses. Quiet cinema hides inspected models along with flybys and
 shows them again when the movie is closed or hidden. See
 [visitor return validation](art/validation/VISITOR_RETURN.md) for throw checks.
 
-The account token stays in the app's private storage on the headset. Sign out
-requires confirmation and clears it. App updates retain the token; if the token
-is already missing, use Link Plex again.
+The Plex and Jellyfin account tokens stay in the app's private storage on the
+headset, encrypted with an AES-256-GCM key that is generated in the Android
+Keystore and cannot be exported, so a copy of the app's files does not contain a
+usable token. A token saved in plain text by an earlier build is encrypted the
+first time the updated app reads it. Sign out requires confirmation and clears
+it. App updates retain the token; if it is missing or can no longer be decrypted
+(for example after the headset is reset), the app returns to the sign-in panel:
+use Link Plex or connect to Jellyfin again. Code running as the app on a
+debuggable build can still ask the Keystore to decrypt, so treat the debug APK as
+a development install.
 
 ## Automated checks
 

@@ -70,20 +70,28 @@ class PlexException(message: String, val failure: PlexFailure = PlexFailure.OTHE
  * Plex pin login and library reads. Playback URLs carry the token, so nothing
  * in this class logs a URL or a token.
  */
-class PlexClient(context: Context, private val accountEndpoint: String = PLEX) {
+class PlexClient(
+    context: Context,
+    private val accountEndpoint: String = PLEX,
+    cipher: SecretCipher = KeystoreSecretCipher(),
+) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val storedToken = SecretPref(prefs, cipher, KEY_TOKEN, KEY_LEGACY_TOKEN)
     val clientId: String = prefs.getString(KEY_CLIENT, null) ?: UUID.randomUUID().toString().also {
         check(prefs.edit().putString(KEY_CLIENT, it).commit()) { "Couldn't save the Plex device identity" }
     }
 
+    /** Stored wrapped by [cipher]; null once signed out or if the stored value can no longer be read. */
     var token: String?
-        get() = prefs.getString(KEY_TOKEN, null)
+        get() = storedToken.read()
         set(value) {
-            check(prefs.edit().putString(KEY_TOKEN, value).commit()) { "Couldn't save the Plex sign-in" }
+            val editor = prefs.edit()
+            if (value == null) storedToken.remove(editor) else storedToken.put(editor, value)
+            check(editor.commit()) { "Couldn't save the Plex sign-in" }
         }
 
     fun clearToken() {
-        check(prefs.edit().remove(KEY_TOKEN).commit()) { "Couldn't clear the Plex sign-in" }
+        check(storedToken.remove(prefs.edit()).commit()) { "Couldn't clear the Plex sign-in" }
     }
 
     fun requestPin(): Pin {
@@ -513,7 +521,9 @@ class PlexClient(context: Context, private val accountEndpoint: String = PLEX) {
     private companion object {
         const val PREFS = "theatre"
         const val KEY_CLIENT = "client_id"
-        const val KEY_TOKEN = "auth_token"
+        /** Plain-text token written by builds before the Keystore wrapping; migrated on first read. */
+        const val KEY_LEGACY_TOKEN = "auth_token"
+        const val KEY_TOKEN = "auth_token_enc"
         const val PLEX = "https://plex.tv"
         const val PRODUCT = "Meta Theatre"
         const val TAG = "Theatre"

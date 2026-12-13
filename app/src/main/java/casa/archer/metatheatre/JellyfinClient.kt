@@ -177,16 +177,29 @@ class MemoryJellyfinSessionStore : JellyfinSessionStore {
     override fun clear() { session = null }
 }
 
-/** Same SharedPreferences file and `commit()` discipline as [PlexClient]. */
-internal class PrefsJellyfinSessionStore(context: Context) : JellyfinSessionStore {
+/**
+ * Same SharedPreferences file and `commit()` discipline as [PlexClient]. The access token is held
+ * wrapped by [cipher]; the server address, user and device ids are not secrets and stay readable.
+ */
+internal class PrefsJellyfinSessionStore(
+    context: Context,
+    cipher: SecretCipher = KeystoreSecretCipher(),
+) : JellyfinSessionStore {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val storedToken = SecretPref(prefs, cipher, KEY_TOKEN, KEY_LEGACY_TOKEN)
     val deviceId: String = prefs.getString(KEY_DEVICE, null) ?: UUID.randomUUID().toString().also {
         check(prefs.edit().putString(KEY_DEVICE, it).commit()) { "Couldn't save the Jellyfin device identity" }
     }
 
     override fun load(): JellyfinSession? {
-        val token = prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
-        val server = prefs.getString(KEY_SERVER, null)?.takeIf { it.isNotBlank() } ?: return null
+        val server = prefs.getString(KEY_SERVER, null)?.takeIf { it.isNotBlank() }
+        val token = storedToken.read()?.takeIf { it.isNotBlank() }
+        if (token == null) {
+            // A session whose token is gone (for example the Keystore key was lost) is no session.
+            if (server != null) clear()
+            return null
+        }
+        if (server == null) return null
         return JellyfinSession(
             serverUrl = server,
             accessToken = token,
@@ -199,9 +212,8 @@ internal class PrefsJellyfinSessionStore(context: Context) : JellyfinSessionStor
 
     override fun save(session: JellyfinSession) {
         check(
-            prefs.edit()
+            storedToken.put(prefs.edit(), session.accessToken)
                 .putString(KEY_SERVER, session.serverUrl)
-                .putString(KEY_TOKEN, session.accessToken)
                 .putString(KEY_USER_ID, session.userId)
                 .putString(KEY_USER_NAME, session.userName)
                 .putString(KEY_SERVER_ID, session.serverId)
@@ -212,8 +224,8 @@ internal class PrefsJellyfinSessionStore(context: Context) : JellyfinSessionStor
 
     override fun clear() {
         check(
-            prefs.edit()
-                .remove(KEY_SERVER).remove(KEY_TOKEN).remove(KEY_USER_ID)
+            storedToken.remove(prefs.edit())
+                .remove(KEY_SERVER).remove(KEY_USER_ID)
                 .remove(KEY_USER_NAME).remove(KEY_SERVER_ID).remove(KEY_SESSION_DEVICE)
                 .commit(),
         ) { "Couldn't clear the Jellyfin sign-in" }
@@ -223,7 +235,9 @@ internal class PrefsJellyfinSessionStore(context: Context) : JellyfinSessionStor
         const val PREFS = "theatre"
         const val KEY_DEVICE = "jellyfin_device_id"
         const val KEY_SERVER = "jellyfin_server_url"
-        const val KEY_TOKEN = "jellyfin_token"
+        /** Plain-text token written by builds before the Keystore wrapping; migrated on first read. */
+        const val KEY_LEGACY_TOKEN = "jellyfin_token"
+        const val KEY_TOKEN = "jellyfin_token_enc"
         const val KEY_USER_ID = "jellyfin_user_id"
         const val KEY_USER_NAME = "jellyfin_user_name"
         const val KEY_SERVER_ID = "jellyfin_server_id"
