@@ -127,6 +127,24 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
+// Robolectric's Android runtimes: SDK 34 runs the tests (@Config(sdk = [34]) and targetSdk), and
+// Robolectric 4.14.1 also loads its newest runtime (SDK 35) to parse the app package.
+// Gradle resolves and caches them so the tests never download them themselves; Robolectric's own
+// fetcher has no retry, and Maven Central rate-limits shared CI addresses (HTTP 429).
+// The versions are the ones Robolectric 4.14.1 maps to those SDKs; update them together.
+// One detached configuration per jar: in a shared one Gradle would keep only the newest version.
+val robolectricAndroidAll = listOf("14-robolectric-10818077-i7", "15-robolectric-12650502-i7").map { version ->
+    configurations.detachedConfiguration(
+        dependencies.create("org.robolectric:android-all-instrumented:$version"),
+    ).apply { isTransitive = false }
+}
+val robolectricAndroidAllDir = layout.buildDirectory.dir("robolectric-android-all")
+val syncRobolectricAndroidAll by tasks.registering(Sync::class) {
+    description = "Copies the Robolectric Android runtime jars where the offline resolver looks for them."
+    from(robolectricAndroidAll)
+    into(robolectricAndroidAllDir)
+}
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
@@ -192,8 +210,10 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders"
 }
 
 tasks.withType<Test>().configureEach {
-    dependsOn(buildRustCoreHost)
+    dependsOn(buildRustCoreHost, syncRobolectricAndroidAll)
+    systemProperty("robolectric.offline", "true")
     doFirst {
+        systemProperty("robolectric.dependency.dir", robolectricAndroidAllDir.get().asFile.absolutePath)
         systemProperty(
             "meta.theatre.native.lib",
             rustHostLibDir.get().file(hostLibraryFileName()).asFile.absolutePath,
