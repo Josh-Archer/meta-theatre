@@ -261,6 +261,12 @@ is already missing, use Link Plex again.
 JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./gradlew testDebugUnitTest assembleDebug lintDebug
 ```
 
+GitHub Actions runs the same tasks on every pull request and on `main`
+(`.github/workflows/ci.yml`): one job for the Rust checks, JVM tests and lint,
+one for the debug APK. Each job fetches only the Git LFS objects it needs and
+caches them. The JUnit and lint reports are uploaded as an artifact; the APK is
+uploaded for `main` builds.
+
 The local integration tests use Robolectric, Compose, and mock Plex HTTP servers
 to cover pagination, canceled navigation, search, playback intent, track
 selection, subtitle rendering, quiet-mode settings, scene-control hit regions,
