@@ -131,7 +131,8 @@ android {
 // Robolectric 4.14.1 also loads its newest runtime (SDK 35) to parse the app package.
 // Gradle resolves and caches them so the tests never download them themselves; Robolectric's own
 // fetcher has no retry, and Maven Central rate-limits shared CI addresses (HTTP 429).
-// The versions are the ones Robolectric 4.14.1 maps to those SDKs; update them together.
+// The versions are the ones Robolectric 4.14.1 maps to those SDKs; update them together with
+// `robolectric` in gradle/libs.versions.toml.
 // One detached configuration per jar: in a shared one Gradle would keep only the newest version.
 val robolectricAndroidAll = listOf("14-robolectric-10818077-i7", "15-robolectric-12650502-i7").map { version ->
     configurations.detachedConfiguration(
@@ -146,13 +147,13 @@ val syncRobolectricAndroidAll by tasks.registering(Sync::class) {
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.14.1")
-    testImplementation("org.mockito:mockito-core:5.14.2")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    testImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.ui.test.junit4)
+    debugImplementation(libs.androidx.ui.test.manifest)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
@@ -165,7 +166,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource)
-    implementation("androidx.media3:media3-ui:1.4.1")
+    implementation(libs.media3.ui)
 
     implementation(libs.meta.spatial.sdk)
     implementation(libs.meta.spatial.sdk.compose)

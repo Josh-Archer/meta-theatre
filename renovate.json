@@ -1,0 +1,33 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "enabledManagers": ["gradle", "gradle-wrapper", "cargo", "github-actions"],
+  "automerge": false,
+  "packageRules": [
+    {
+      "description": "Media3 modules must move together; a mixed set breaks playback at runtime.",
+      "matchPackageNames": ["androidx.media3:*"],
+      "groupName": "Media3"
+    },
+    {
+      "description": "The Compose BOM and the activity bridge that hosts it.",
+      "matchPackageNames": ["androidx.compose*", "androidx.activity:activity-compose"],
+      "groupName": "Compose"
+    },
+    {
+      "description": "Meta Spatial SDK libraries and the Gradle plugin share one version.",
+      "matchPackageNames": ["com.meta.spatial*"],
+      "groupName": "Meta Spatial SDK"
+    },
+    {
+      "description": "These change what runs on the headset, which CI cannot exercise.",
+      "matchPackageNames": ["androidx.media3:*", "androidx.compose*", "androidx.activity:activity-compose", "com.meta.spatial*"],
+      "prBodyNotes": ["This changes what runs on the headset. Retest playback and the theatre scene on a Quest before merging."]
+    },
+    {
+      "description": "app/build.gradle.kts pins the android-all runtime jars this Robolectric version loads.",
+      "matchPackageNames": ["org.robolectric:robolectric"],
+      "prBodyNotes": ["Update the `android-all-instrumented` versions in `app/build.gradle.kts` to the ones this Robolectric release maps to SDK 34 and to its newest SDK."]
+    }
+  ]
+}
