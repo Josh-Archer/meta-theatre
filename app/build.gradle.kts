@@ -74,7 +74,7 @@ android {
         applicationId = "casa.archer.metatheatre"
         minSdk = 34
         targetSdk = 34
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0"
         ndk { abiFilters += "arm64-v8a" }
     }

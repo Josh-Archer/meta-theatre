@@ -5,19 +5,30 @@
 
 void main() {
     vec3 normal = normalize(earth.localNormal);
-    float elevation = dot(normal, localSun());
-    float viewCos = clamp(dot(normal, localView()), 0.0, 1.0);
-    // Finite shell chord: concentrates scattering near the surface's horizon instead of a painted rim.
-    float shellRadius = length(earth.localPosition);
-    float impact = shellRadius * sqrt(max(0.0, 1.0 - viewCos * viewCos));
-    float outerChord = sqrt(max(0.0, shellRadius * shellRadius - impact * impact));
-    float innerChord = sqrt(max(0.0, 1.0 - impact * impact));
-    float path = max(0.0, outerChord - innerChord);
-    float altitude = max(0.0, impact - 1.0);
-    float opticalDepth = path * exp(-altitude / 0.003) * 3.2;
-    float twilight = exp(-abs(elevation) * 20.0);
-    float rayleighPhase = 0.75 * (1.0 + pow(dot(localView(), localSun()), 2.0));
-    vec3 color = mix(vec3(0.09, 0.30, 0.72), vec3(0.75, 0.17, 0.035), twilight * 0.8) * rayleighPhase;
-    float alpha = (1.0 - exp(-opticalDepth)) * (0.025 + 0.975 * smoothstep(-0.16, 0.10, elevation));
+    vec3 sun = localSun();
+    vec3 view = localView();
+    float viewCos = clamp(dot(normal, view), 0.0, 1.0);
+    // Trace to the surface or, off the limb, through both halves of the shell.
+    // Calculate the chord directly to avoid subtracting two nearly equal radii.
+    float radius = length(earth.localPosition);
+    float outer = radius * viewCos;
+    float impact2 = max(0.0, radius * radius - outer * outer);
+    float inner = sqrt(max(0.0, 1.0 - impact2));
+    float path = impact2 <= 1.0 ? outer - inner : 2.0 * outer;
+    float altitude = max(0.0, sqrt(impact2) - 1.0);
+    float depth = max(0.0, path) * exp(-altitude / 0.0021) * 4.6;
+
+    // Use the illuminated air near the planet, not the displaced outer shell,
+    // to locate dusk. This keeps the horizon in phase with the terrain.
+    vec3 samplePoint = earth.localPosition - view * max(0.0, outer - inner);
+    float elevation = dot(normalize(samplePoint), sun);
+    float mu = clamp(dot(view, -sun), -1.0, 1.0);
+    float rayleigh = 0.75 * (1.0 + mu * mu);
+    float forward = pow(max(mu, 0.0), 8.0);
+    float twilight = exp(-abs(elevation) * 17.0);
+    vec3 sky = mix(vec3(0.045, 0.25, 0.70), vec3(0.68, 0.145, 0.028), twilight);
+    vec3 color = sky * rayleigh + vec3(0.45, 0.32, 0.20) * forward;
+    float light = smoothstep(-0.14, 0.12, elevation);
+    float alpha = (1.0 - exp(-depth)) * (0.012 + 0.988 * light);
     outColor = vec4(color, alpha);
 }

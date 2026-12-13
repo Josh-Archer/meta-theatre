@@ -235,6 +235,7 @@ class PlexClient(context: Context, private val accountEndpoint: String = PLEX) {
         val streams = array(part.getJSONObject(0), "Stream")
         val audioStreams = playbackStreams(streams, 2)
         val subtitleStreams = playbackStreams(streams, 3)
+        val stereo = plexStereo(part.getJSONObject(0), streams)
         val base = server.uri.trimEnd('/')
         val headers = headers(server.token)
         // Only numeric stream metadata: playback URLs and credentials stay private.
@@ -250,7 +251,21 @@ class PlexClient(context: Context, private val accountEndpoint: String = PLEX) {
             sourceHeight = version.height,
             audioStreams = audioStreams,
             subtitleStreams = subtitleStreams,
+            stereo = stereo,
         )
+    }
+
+    /**
+     * Detect 3D packing from the part's server-side path plus video stream codec/profile labels.
+     * The core matches each label exactly, so codec and profile are passed separately.
+     */
+    private fun plexStereo(part: JSONObject, streams: JSONArray): DetectedStereo {
+        val labels = (0 until streams.length()).mapNotNull { index ->
+            val stream = streams.optJSONObject(index) ?: return@mapNotNull null
+            if (stream.optInt("streamType") != 1) return@mapNotNull null
+            listOf(stream.optString("codec"), stream.optString("profile")).filter { it.isNotBlank() }
+        }.flatten()
+        return detectStereo(null, part.optString("file").takeIf { it.isNotBlank() }, labels)
     }
 
     private fun playbackStreams(streams: JSONArray, streamType: Int): List<PlexPlaybackStream> =

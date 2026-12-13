@@ -32,17 +32,31 @@ void main() {
     float diffuse = 0.065 + 0.935 * max(dot(bumpNormal, sun), 0.0) * cloudTransmission;
     vec3 day = texture(dayMap, earth.uv).rgb;
     vec3 city = texture(nightMap, earth.uv).rgb;
-    float darkness = 1.0 - smoothstep(-0.12, 0.02, elevation);
-    vec3 color = day * (0.004 + daylight * diffuse) + city * 3.2 * darkness * exp(-cloud.a * 1.3);
+    float darkness = 1.0 - smoothstep(-0.18, -0.025, elevation);
+    // Roll off the brightest city centres without clipping their warm colour.
+    float peak = max(max(city.r, city.g), city.b);
+    vec3 lights = city * (2.7 / (1.0 + 1.8 * peak));
+    vec3 sunlight = mix(vec3(1.0, 0.59, 0.32), vec3(1.0), smoothstep(0.0, 0.25, elevation));
+    vec3 color = day * (0.004 + sunlight * daylight * diffuse)
+        + lights * darkness * exp(-cloud.a * 1.3);
     vec3 view = localView();
+    float grazing = 1.0 - clamp(dot(normal, view), 0.0, 1.0);
+    float rim = grazing * grazing;
     vec3 halfVector = sun + view;
     // At midnight the two vectors can be opposite; prevent a zero normalization.
     if (dot(halfVector, halfVector) > 1e-6) {
-        float highlight = pow(max(dot(bumpNormal, normalize(halfVector)), 0.0), 160.0);
-        float fresnel = 0.035 + 0.965 * pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 5.0);
-        color += vec3(2.4) * fresnel * linear_to_srgb(texture(oceanMap, earth.uv).r) * highlight * daylight * cloudTransmission;
+        // Wind-roughened water spreads the solar reflection around a
+        // narrower glint. Terrain normals must not imprint on open ocean.
+        vec3 halfDir = normalize(halfVector);
+        float slope = clamp(dot(normal, halfDir), 0.0, 1.0);
+        float lobe = pow(slope, 64.0);
+        float highlight = lobe * (0.34 + 0.66 * lobe * lobe * lobe);
+        float angle = 1.0 - clamp(dot(view, halfDir), 0.0, 1.0);
+        float a2 = angle * angle;
+        float fresnel = 0.020 + 0.980 * a2 * a2 * angle;
+        float ocean = linear_to_srgb(texture(oceanMap, earth.uv).r);
+        color += sunlight * (6.0 * fresnel * ocean * highlight * daylight * cloudTransmission);
     }
-    float rim = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 2.0);
     color = mix(color, vec3(0.12, 0.25, 0.48), rim * daylight * 0.065);
     color += vec3(0.075, 0.018, 0.004) * exp(-abs(elevation) * 22.0) * rim;
     // The SDK's render target expects linear output (same convention as stock PBR).

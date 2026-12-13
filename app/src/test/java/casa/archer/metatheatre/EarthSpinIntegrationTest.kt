@@ -27,10 +27,10 @@ class EarthSpinIntegrationTest {
         pointer = pointer.copy(down = true)
         assertTrue(pointer.id in frame(10).owned)
         pointer = pointer.copy(pose = Pose(pointer.pose.t + Vector3(.025f, 0f, 0f), Quaternion(pitch = 0f, yaw = 180f, roll = 0f)))
-        assertEquals(-4f, frame(20).degrees, .0001f)
+        assertEquals(4f, frame(20).degrees, .0001f)
         pointer = pointer.copy(pose = Pose(pointer.pose.t - Vector3(.05f, 0f, 0f), pointer.pose.q))
-        assertEquals(5f, frame(30).degrees, .0001f) // bounded angular change per frame
-        assertEquals(1f, exploration.spin, .0001f)
+        assertEquals(-5f, frame(30).degrees, .0001f) // bounded angular change per frame
+        assertEquals(-1f, exploration.spin, .0001f)
         pointer = pointer.copy(down = false)
         assertTrue(pointer.id in frame(40).owned)
         assertTrue(frame(50).owned.isEmpty())

@@ -126,13 +126,16 @@ class TheatreActivity : AppSystemActivity() {
     private val playerWidth = Stage.PLAYER_WIDTH
     private val playerHeight = Stage.PLAYER_HEIGHT
     private var currentLocation = TheatreLocation.EARTH_ORBIT
-    private var locationEntities: List<Entity> = emptyList()
+    private var locationEntities: LocationEntities? = null
 
     override fun registerFeatures(): List<SpatialFeature> {
         return listOf(VRFeature(this, shouldConsumeLeftRightInput = false, inputSystemType = VrInputSystemType.INTERACTION_SDK, handMicrogestureLocomotion = true), ComposeFeature())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // VrApi checks the window from a worker as soon as the Spatial SDK starts.
+        // Inflate the decor on main first so that check cannot race Activity.performCreate.
+        window.decorView
         super.onCreate(savedInstanceState)
         val diagnostic = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
             listOf("metatheatre.test_video", "metatheatre.test_weather", "metatheatre.test_earth_controls",
@@ -247,7 +250,7 @@ class TheatreActivity : AppSystemActivity() {
         }
         locomotionTargets = LocomotionTargets()
 
-        locationEntities = buildLocation(currentLocation)
+        locationEntities = buildLocation(currentLocation, initialSettings.seat.yaw)
         spaceVisitorRenderer = SpaceVisitorRenderer().also {
             it.setWorldFrame(earthExploration.skyFrame)
             it.create()
@@ -701,7 +704,14 @@ class TheatreActivity : AppSystemActivity() {
         spaceVisitorRenderer?.cancelGrab()
         grip?.cancelEarthGrab()
         scene.updateViewOrigin(0f, degrees)
-        model.state.saveSeat(currentLocation, currentSeatSetting())
+        val seat = currentSeatSetting()
+        locationEntities?.turnChair(seat.yaw)
+        model.state.saveSeat(currentLocation, seat)
+    }
+
+    private fun restoreSeat(seat: SeatSetting) {
+        scene.setViewOrigin(seat.x, seat.y, seat.z, seat.yaw)
+        locationEntities?.turnChair(seat.yaw)
     }
 
     private fun currentSeatSetting(): SeatSetting {
@@ -719,13 +729,13 @@ class TheatreActivity : AppSystemActivity() {
     }
 
     private fun applyLocationChange(location: TheatreLocation) {
-        if (currentLocation == location && locationEntities.isNotEmpty()) return
+        if (currentLocation == location && locationEntities != null) return
         saveCurrentSceneSettings()
-        locationEntities.forEach { it.destroy() }
+        locationEntities?.destroy()
         currentLocation = location
         model.state.currentLocation = location
-        locationEntities = buildLocation(location)
         val settings = model.state.sceneSettings(location)
+        locationEntities = buildLocation(location, settings.seat.yaw)
         scene.setViewOrigin(settings.seat.x, settings.seat.y, settings.seat.z, settings.seat.yaw)
         grip?.let { g ->
             g.restoreSize(settings.screenSize)
@@ -738,7 +748,7 @@ class TheatreActivity : AppSystemActivity() {
     private fun applyResetSceneSettings(location: TheatreLocation) {
         if (location != currentLocation) return
         val defaults = defaultSceneSettings(location)
-        scene.setViewOrigin(defaults.seat.x, defaults.seat.y, defaults.seat.z, defaults.seat.yaw)
+        restoreSeat(defaults.seat)
         grip?.let { g ->
             g.restoreSize(defaults.screenSize)
             g.restorePose(defaults.screenPose)
@@ -760,8 +770,7 @@ class TheatreActivity : AppSystemActivity() {
         grip?.cancelEarthGrab()
         spaceVisitorRenderer?.cancelGrab()
         if (control == EarthControl.HOME) {
-            val defaultSeat = defaultSeatSetting(currentLocation)
-            scene.setViewOrigin(defaultSeat.x, defaultSeat.y, defaultSeat.z, defaultSeat.yaw)
+            restoreSeat(defaultSeatSetting(currentLocation))
             grip?.bringScreenToView()
         }
         earthExploration.apply(control, scene.getViewerPose())
@@ -774,7 +783,7 @@ class TheatreActivity : AppSystemActivity() {
         grip?.cancelEarthGrab()
         spaceVisitorRenderer?.cancelGrab()
         val origin = scene.getViewOrigin()
-        scene.setViewOrigin(origin.x, origin.y, origin.z, preset.chairYaw)
+        restoreSeat(SeatSetting(origin.x, origin.y, origin.z, preset.chairYaw))
         val viewer = scene.getViewerPose()
         earthExploration.restore(preset, viewer)
         model.setScreenHidden(false)
