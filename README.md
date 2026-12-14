@@ -1,6 +1,6 @@
 # Theatre
 
-A Meta Quest 3 app. You sit in a small ship with Earth outside the right-hand window and a cinema screen on the forward bulkhead. The panel to your left is Plex.
+A Meta Quest 3 app. You sit in a small ship with Earth outside the right-hand window and a cinema screen on the forward bulkhead. The panel to your left connects to Plex or Jellyfin.
 
 The first location is Earth orbit. Another place (a planet surface, another ship) is a new scene around the same screen and the same player.
 
@@ -251,16 +251,106 @@ capture its presses. Quiet cinema hides inspected models along with flybys and
 shows them again when the movie is closed or hidden. See
 [visitor return validation](art/validation/VISITOR_RETURN.md) for throw checks.
 
-The Plex and Jellyfin account tokens stay in the app's private storage on the
-headset, encrypted with an AES-256-GCM key that is generated in the Android
-Keystore and cannot be exported, so a copy of the app's files does not contain a
-usable token. A token saved in plain text by an earlier build is encrypted the
-first time the updated app reads it. Sign out requires confirmation and clears
-it. App updates retain the token; if it is missing or can no longer be decrypted
-(for example after the headset is reset), the app returns to the sign-in panel:
-use Link Plex or connect to Jellyfin again. Code running as the app on a
-debuggable build can still ask the Keystore to decrypt, so treat the debug APK as
-a development install.
+The Plex account token stays in the app's private storage on the headset,
+encrypted with an AES-256-GCM key in the Android Keystore (see **Privacy**
+below for token-storage details). Sign out requires confirmation and clears the
+stored Plex token and local watch history. App updates retain the token; if it
+is missing or can no longer be decrypted (for example after the headset is
+reset), the app returns to the sign-in panel—use **Link Plex** again.
+
+## Jellyfin
+
+On the signed-out library panel, choose **Use Jellyfin** (below **Link Plex**).
+If you are already signed in to Plex, choose **Sign out** first to return to the
+signed-out panel.
+
+- **Server URL:** Select **Server URL** and enter your server address using the
+  on-panel keyboard. It must be an `http://` or `https://` URL with a host (an
+  optional port and base path are supported; embedded credentials, query strings,
+  and fragments are rejected). The headset must be able to reach the server on
+  your LAN or over remote access. Prefer `https://` when signing in with a
+  password; on plain `http://` LAN servers, use **Quick Connect** so your
+  password is not sent unencrypted.
+- **Quick Connect:** Enter your **Server URL** and choose **Quick Connect**
+  (requires Quick Connect to be enabled on Jellyfin 10.8 or later). The headset
+  displays a short code and polls for up to 5 minutes. Approve the code in
+  Jellyfin's Quick Connect screen on your phone or browser; the headset exchanges
+  the one-time secret for an access token and opens your libraries without
+  sending your password. Point anywhere on the panel and press to cancel and
+  return to the sign-in form.
+- **Password sign-in:** Select **Server URL**, **Username**, and **Password**
+  and enter your credentials with the on-panel keyboard (password input is
+  masked), then choose **Sign in**. The app posts your credentials once to
+  `/Users/AuthenticateByName`, saves the returned access token, clears the
+  password from the form immediately, and never writes your password to disk or
+  logs.
+
+Once signed in, browse libraries, shows, seasons, and episodes, and search or
+filter the current shelf. The app prefers direct play and falls back to a
+server direct stream or HLS transcode when needed. Stream URLs are restricted to
+the configured Jellyfin server so authorization headers are never sent to
+another host. Playback start, progress, and stop events are reported to your
+server, and resume positions come from Jellyfin.
+
+**What is stored on the headset:** The Jellyfin access token stays in the app's
+private storage (`android:allowBackup="false"`), encrypted with a non-exportable
+AES-256-GCM key in the Android Keystore (see **Privacy** below). Non-secret
+session metadata—server URL, user ID, username, server ID, and a random
+per-install device ID—is saved in private app preferences so the session
+survives app updates. Your password is never stored, and Quick Connect secrets
+stay in memory only while waiting for approval. If the token is missing or can
+no longer be decrypted (for example after a headset reset), the stored session
+is cleared and the app returns to the sign-in panel.
+
+**How to sign out:** Choose **Sign out** in the top-right library header, then
+confirm **Sign out** in the prompt (choose **Keep signed in** or press Back to
+cancel). Signing out reports active playback stopped to Jellyfin, cancels
+pending requests, clears the stored Jellyfin access token and session fields
+(server URL, user ID, username, server ID), resets the sign-in form, and returns
+to the signed-out panel.
+
+## Privacy
+
+Theatre includes no analytics, crash reporting, or advertising SDKs, and sets
+`android:allowBackup="false"` so app data is excluded from Android backups.
+
+**Outbound services** (the only destinations the app contacts):
+
+- **`plex.tv` (HTTPS):** Used only when linking a Plex account (PIN request and
+  polling) and discovering your Plex servers (`/api/v2/resources`). Not
+  contacted when using Jellyfin.
+- **Your media server (Plex or Jellyfin; HTTPS, or plain HTTP on a LAN):** Used
+  for Jellyfin sign-in, library browsing, poster artwork, video playback, and
+  playback progress/resume reporting. Auth tokens stay scoped to your server
+  (Jellyfin rejects cross-origin stream URLs).
+- **Open-Meteo (`api.open-meteo.com`, HTTPS, opt-in):** Off by default
+  (**Explore Earth → Weather settings → Live weather**). When enabled and the
+  app has focus, sends a 49-point coordinate grid covering the Earth hemisphere
+  currently in view (refreshed every 15 minutes and after view changes settle)
+  to fetch modeled cloud cover, weather codes, temperature, and wind direction.
+  No account token, device ID, or GPS data is sent, and weather coordinates are
+  not stored on disk.
+
+**Coarse location (`ACCESS_COARSE_LOCATION`):** Opt-in via **Explore Earth →
+Location, zoom & rotation → Use my location** (off by default). Requests
+foreground approximate Wi-Fi location from Horizon OS once per session or when
+you choose **Above me** to center the orbital view over your region. The app
+does not request fine/GPS location, run background location updates, perform IP
+geolocation lookups, or log coordinates. Coordinates remain in memory unless you
+explicitly save a viewing preset (saved locally on the headset); if **Live
+weather** is also enabled, the viewed-region request sent to Open-Meteo reflects
+that centered region.
+
+**On-device storage:** Plex and Jellyfin account tokens stay in the app's
+private storage on the headset, encrypted with an AES-256-GCM key generated in
+the Android Keystore that cannot be exported, so a copy of the app's files does
+not contain a usable token. A token saved in plain text by an earlier build is
+encrypted the first time the updated app reads it. Code running as the app on
+a debuggable build can still ask the Keystore to decrypt, so treat the debug APK
+as a development install. Private app preferences also hold non-secret session
+metadata (Plex device ID; Jellyfin server URL, user ID, username, server ID, and
+device ID), Plex watch history, scene/screen/quiet-cinema/weather/location
+preferences, and up to three viewing presets.
 
 ## Automated checks
 
