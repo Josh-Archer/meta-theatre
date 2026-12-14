@@ -26,10 +26,14 @@ class SecretStoreTest {
     private val jellyfinSecret = "synthetic-jellyfin-token"
 
     @Before fun prepare() {
+        FakeAndroidKeyStore.recover()
         FakeAndroidKeyStore.loseAllKeys()
         prefs.edit().clear().commit()
     }
-    @After fun restore() = FakeAndroidKeyStore.install()
+    @After fun restore() {
+        FakeAndroidKeyStore.recover()
+        FakeAndroidKeyStore.install()
+    }
 
     private fun session(token: String = jellyfinSecret, deviceId: String) = JellyfinSession(
         serverUrl = "http://jellyfin.test:8096",
@@ -194,5 +198,74 @@ class SecretStoreTest {
         assertFalse(prefs.contains("jellyfin_token"))
         assertFalse(prefs.contains("jellyfin_token_enc"))
         assertNull(store.load())
+    }
+
+    private val transientFailures: List<Pair<String, () -> Unit>> = listOf(
+        "IOException from KeyStore.load" to { FakeAndroidKeyStore.loadFailure = java.io.IOException("keystore2 busy") },
+        "ProviderException from KeyStore.load" to {
+            FakeAndroidKeyStore.loadFailure = java.security.ProviderException("Keystore operation failed")
+        },
+        "UnrecoverableKeyException from getKey" to {
+            FakeAndroidKeyStore.getKeyFailure = java.security.UnrecoverableKeyException("Failed to obtain information about key")
+        },
+        "KeyStoreException from getKey" to {
+            FakeAndroidKeyStore.getKeyFailure = java.security.KeyStoreException("System error")
+        },
+    )
+
+    @Test fun cipherReportsATransientKeystoreFailureInsteadOfALostSecret() {
+        val cipher = KeystoreSecretCipher()
+        val stored = cipher.encrypt(plexSecret)
+        for ((name, fail) in transientFailures) {
+            fail()
+            assertThrows(name, SecretUnavailableException::class.java) { cipher.decrypt(stored) }
+            FakeAndroidKeyStore.recover()
+            assertEquals(name, plexSecret, cipher.decrypt(stored))
+        }
+        FakeAndroidKeyStore.loadFailure = java.io.IOException("keystore2 busy")
+        assertThrows("encrypt maps IOException too", IllegalStateException::class.java) { cipher.encrypt(plexSecret) }
+    }
+
+    @Test fun plexTokenSurvivesATransientKeystoreFailure() {
+        PlexClient(context).token = plexSecret
+        val wrapped = prefs.getString("auth_token_enc", null)
+        for ((name, fail) in transientFailures) {
+            fail()
+            assertNull("$name: signed out for this read only", PlexClient(context).token)
+            assertEquals("$name: the stored token is kept", wrapped, prefs.getString("auth_token_enc", null))
+            FakeAndroidKeyStore.recover()
+            assertEquals(name, plexSecret, PlexClient(context).token)
+        }
+    }
+
+    @Test fun secretPrefKeepsTheValueWhenTheCipherIsOnlyUnavailable() {
+        val cipher = object : SecretCipher {
+            var available = false
+            override fun encrypt(plain: String) = "v1:$plain"
+            override fun decrypt(stored: String): String? =
+                if (available) stored.removePrefix("v1:") else throw SecretUnavailableException(java.security.ProviderException("busy"))
+        }
+        prefs.edit().putString("k", "v1:value").commit()
+        val pref = SecretPref(prefs, cipher, "k", "legacy-k")
+        assertNull(pref.read())
+        assertTrue(pref.isStored())
+        assertEquals("v1:value", prefs.getString("k", null))
+        cipher.available = true
+        assertEquals("value", pref.read())
+    }
+
+    @Test fun jellyfinSessionSurvivesATransientKeystoreFailure() {
+        val store = PrefsJellyfinSessionStore(context)
+        val saved = session(deviceId = store.deviceId)
+        store.save(saved)
+        val before = prefs.all.filterKeys { it.startsWith("jellyfin_") }
+        for ((name, fail) in transientFailures) {
+            fail()
+            val client = JellyfinClient(context, JellyfinTransport { error("no request expected") })
+            assertFalse(name, client.isSignedIn)
+            assertEquals("$name: server, user and token are all kept", before, prefs.all.filterKeys { it.startsWith("jellyfin_") })
+            FakeAndroidKeyStore.recover()
+            assertEquals(name, saved, PrefsJellyfinSessionStore(context).load())
+        }
     }
 }

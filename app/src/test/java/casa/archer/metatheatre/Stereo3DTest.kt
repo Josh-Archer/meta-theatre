@@ -120,4 +120,23 @@ class Stereo3DTest {
         assertEquals(StereoMode.None, stereoModeFor(StereoFormat.MV_HEVC))
         assertEquals(StereoMode.None, stereoModeFor(StereoFormat.UNSPECIFIED_3D))
     }
+
+    @Test fun rightEyeFirstTitlesAreShownIn2dInsteadOfWithSwappedEyes() {
+        // The panel has no RightLeft/DownUp mode; LeftRight would invert every depth cue.
+        assertEquals(StereoMode.MonoLeft, stereoModeFor(StereoFormat.HALF_SIDE_BY_SIDE, EyeOrder.RIGHT_LEFT))
+        assertEquals(StereoMode.MonoLeft, stereoModeFor(StereoFormat.FULL_SIDE_BY_SIDE, EyeOrder.RIGHT_LEFT))
+        assertEquals(StereoMode.MonoUp, stereoModeFor(StereoFormat.HALF_OVER_UNDER, EyeOrder.BOTTOM_TOP))
+        assertEquals(StereoMode.MonoUp, stereoModeFor(StereoFormat.FULL_OVER_UNDER, EyeOrder.BOTTOM_TOP))
+        assertEquals(StereoMode.LeftRight, stereoModeFor(StereoFormat.HALF_SIDE_BY_SIDE, EyeOrder.LEFT_RIGHT))
+        assertEquals(StereoMode.UpDown, stereoModeFor(StereoFormat.HALF_OVER_UNDER, EyeOrder.TOP_BOTTOM))
+        assertEquals(StereoMode.None, stereoModeFor(StereoFormat.MONO, EyeOrder.RIGHT_LEFT))
+
+        val crossEyed = detectStereo(null, "/m/Movie_3D_SBS_RL.mkv")
+        assertEquals(EyeOrder.RIGHT_LEFT, crossEyed.eyeOrder)
+        assertEquals(StereoMode.MonoLeft, stereoModeFor(crossEyed.format, crossEyed.eyeOrder))
+        assertEquals("3D HSBS · right eye first, shown in 2D", crossEyed.label)
+        val bottomFirst = detectStereo("HalfTopAndBottom", "/m/Movie_BT.mkv")
+        assertEquals(StereoMode.MonoUp, stereoModeFor(bottomFirst.format, bottomFirst.eyeOrder))
+        assertEquals("3D HSBS", DetectedStereo(StereoFormat.HALF_SIDE_BY_SIDE, EyeOrder.LEFT_RIGHT).label)
+    }
 }

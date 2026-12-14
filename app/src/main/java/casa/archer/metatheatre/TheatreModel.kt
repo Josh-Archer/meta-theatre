@@ -114,7 +114,12 @@ class TheatreModel(
     val jellyfinForm = MutableStateFlow(JellyfinForm())
     private var jellyfinSecret: String? = null
     private var jellyfinJob: Job? = null
-    private data class ActiveJellyfin(val itemId: String, val playSessionId: String?, val sourceId: String?)
+    private data class ActiveJellyfin(
+        val itemId: String,
+        val playSessionId: String?,
+        val sourceId: String,
+        val method: JellyfinPlayMethod,
+    )
     private var activeJellyfin: ActiveJellyfin? = null
     val page = MutableStateFlow(0)
     val playerControlsOpen = MutableStateFlow(false)
@@ -451,23 +456,22 @@ class TheatreModel(
     private fun playJellyfin(item: JellyfinItem) {
         reconnectJob?.cancel()
         launch("Couldn't play ${item.title}") { generation ->
-            val playable = withContext(ioDispatcher) { jellyfin.playable(item) }
-            if (!isCurrentWork(generation)) return@launch
-            val info = withContext(ioDispatcher) {
-                runCatching { jellyfin.playbackInfo(item.id) }.getOrNull()
-            }
+            // One PlaybackInfo call per play: its PlaySessionId is the one Jellyfin ties a
+            // DirectStream or transcode job to, so every report must carry that same id.
+            val playback = withContext(ioDispatcher) { jellyfin.playback(item) }
             if (!isCurrentWork(generation)) return@launch
             saveCheckpoint()
             val resume = item.resumeMs.coerceAtLeast(0L)
             activeJellyfin = ActiveJellyfin(
                 itemId = item.id,
-                playSessionId = info?.playSessionId,
-                sourceId = info?.mediaSources?.firstOrNull()?.id,
+                playSessionId = playback.playSessionId,
+                sourceId = playback.sourceId,
+                method = playback.method,
             )
             activeMovie = null
-            // Set the transport (including stereo) before the panel is created,
-            // so its registration can pick the matching stereo mode.
-            player.play(playable, resume)
+            // Set the transport (including stereo) first: onPrepareScreen builds the
+            // screen panel, or rebuilds it when this title needs another stereo mode.
+            player.play(playback.playable, resume)
             onPrepareScreen?.invoke()
             libraryOpen.value = false
             onWatching?.invoke(true)
@@ -476,7 +480,7 @@ class TheatreModel(
                 scope.launch {
                     runCatching {
                         withContext(ioDispatcher) {
-                            jellyfin.reportPlaying(started.itemId, started.playSessionId, resume, started.sourceId)
+                            jellyfin.reportPlaying(started.itemId, started.playSessionId, resume, started.sourceId, started.method)
                         }
                     }
                 }
@@ -491,11 +495,13 @@ class TheatreModel(
             runCatching {
                 withContext(ioDispatcher) {
                     if (ended) {
-                        jellyfin.reportStopped(active.itemId, active.playSessionId, positionMs)
+                        jellyfin.reportStopped(active.itemId, active.playSessionId, positionMs, active.sourceId)
                     } else {
                         jellyfin.reportProgress(
                             active.itemId, active.playSessionId, positionMs,
                             isPaused = !player.transport.value.playing,
+                            mediaSourceId = active.sourceId,
+                            method = active.method,
                         )
                     }
                 }
@@ -509,7 +515,7 @@ class TheatreModel(
         scope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    jellyfin.reportStopped(active.itemId, active.playSessionId, position)
+                    jellyfin.reportStopped(active.itemId, active.playSessionId, position, active.sourceId)
                 }
             }
         }
@@ -1016,8 +1022,8 @@ class TheatreModel(
                 resume, item.durationMs, System.currentTimeMillis()))
             state.saveHistory()
             activeMovie = key
-            // Set the transport (including stereo) before the panel is created,
-            // so its registration can pick the matching stereo mode.
+            // Set the transport (including stereo) first: onPrepareScreen builds the
+            // screen panel, or rebuilds it when this title needs another stereo mode.
             player.play(playable, resume)
             onPrepareScreen?.invoke()
             libraryOpen.value = false

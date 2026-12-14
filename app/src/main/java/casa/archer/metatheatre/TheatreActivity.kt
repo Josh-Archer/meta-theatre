@@ -121,6 +121,8 @@ class TheatreActivity : AppSystemActivity() {
     }
     private var isdkSystem: IsdkSystem? = null
     private var videoReady = false
+    private val videoStereo = VideoPanelStereo()
+    private var videoPanel: Entity? = null
     private var videoWidth = EarthOrbit.screenWidth
     private var videoHeight = EarthOrbit.screenHeight
     private val playerWidth = Stage.PLAYER_WIDTH
@@ -411,17 +413,21 @@ class TheatreActivity : AppSystemActivity() {
     }
 
     private fun ensureVideo() {
-        val parent = screen ?: return
-        if (videoReady) return
+        if (screen == null) return
+        // The panel's stereo mode is fixed at creation, so a title that needs another mode
+        // gets a new screen panel; the player bar and subtitle panels are kept.
+        val stereo = screenPlayer.transport.value.panelStereoMode
+        if (!videoStereo.needsPanelFor(stereo)) return
+        if (videoReady) {
+            replaceVideoPanel(stereo)
+            return
+        }
         videoReady = true
         val size = grip?.screenSize() ?: model.state.screenSize()
         videoWidth = size.width
         videoHeight = size.height
         val parked = Pose(Vector3(0f, -8f, 0f))
-        val video = Entity.create(
-            Panel(R.id.screen_panel, MeshCollision.NoCollision),
-            Transform(parked),
-        )
+        val video = createVideoPanel()
         val player = Entity.create(
             Panel(R.id.player_panel, MeshCollision.LineTest),
             Transform(parked),
@@ -441,7 +447,35 @@ class TheatreActivity : AppSystemActivity() {
             subtitles = subtitles,
         )
         grip?.syncOverlays()
-        Log.i(TAG, "video panel spawned")
+        Log.i(TAG, "video panel spawned; stereo=$stereo")
+    }
+
+    private fun createVideoPanel(): Entity {
+        val video = Entity.create(
+            Panel(R.id.screen_panel, MeshCollision.NoCollision),
+            Transform(Pose(Vector3(0f, -8f, 0f))),
+        )
+        videoPanel = video
+        return video
+    }
+
+    private fun replaceVideoPanel(stereo: StereoMode) {
+        val previous = videoPanel ?: return
+        screenPlayer.detachSurface()
+        // Only one screen_panel exists at a time; the overlays switch to the new one below.
+        previous.destroy()
+        val video = createVideoPanel()
+        grip?.overlays?.let { overlays ->
+            grip?.overlays = ScreenOverlays(
+                video = video,
+                player = overlays.player,
+                videoWidth = overlays.videoWidth,
+                videoHeight = overlays.videoHeight,
+                subtitles = overlays.subtitles,
+            )
+        }
+        grip?.syncOverlays(force = true)
+        Log.i(TAG, "video panel rebuilt; stereo=$stereo")
     }
 
     private fun applyWatching(watching: Boolean) {
@@ -584,9 +618,9 @@ class TheatreActivity : AppSystemActivity() {
                     shape = QuadShapeOptions(width = videoWidth, height = videoHeight),
                     display = PixelDisplayOptions(width = MovieQuality.UHD.width, height = MovieQuality.UHD.height),
                     rendering = MediaPanelRenderOptions(
-                        // The transport is set before the panel is created, so a
-                        // 3D title picks the matching packed stereo mode here.
-                        stereoMode = stereoModeFor(screenPlayer.transport.value.stereoFormat),
+                        // ensureVideo() records the playing title's mode before it
+                        // creates (or replaces) this panel.
+                        stereoMode = videoStereo.built ?: StereoMode.None,
                         zIndex = -1,
                     ),
                     style = object : PanelStyleOptions() {

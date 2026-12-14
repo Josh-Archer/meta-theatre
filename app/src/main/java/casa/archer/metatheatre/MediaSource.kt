@@ -95,7 +95,7 @@ class JellyfinMediaSource(private val jellyfin: JellyfinClient) : MediaSource {
     override fun resumeItems(): List<SourceItem> = jellyfin.resumeItems().map(::toSourceItem)
 
     override fun playable(item: SourceItem): Playable =
-        jellyfin.playable(JellyfinItem(id = item.id, title = item.title, type = item.type))
+        jellyfin.playback(JellyfinItem(id = item.id, title = item.title, type = item.type)).playable
 
     private fun toSourceItem(item: JellyfinItem): SourceItem = SourceItem(
         id = item.id,

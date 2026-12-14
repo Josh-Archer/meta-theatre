@@ -11,10 +11,12 @@ import org.json.JSONObject
 /**
  * Jellyfin sign-in, browsing, and playback, ported from questkit's
  * `jellyfin-client` Rust crate (the API contract used by quest-jellyfin-3d
- * PR #38). The crate is not bound via JNI/UniFFI: this Gradle build has no
- * Rust toolchain, cargo-ndk step, or `.so` packaging, so the same endpoints,
- * `Authorization: MediaBrowser` header, URL shapes, and session reporting are
- * implemented here instead. Passwords are never stored or logged; playback
+ * PR #38). The app does package a Rust core (`libtheatre_core.so`, built with
+ * cargo-ndk and loaded over JNI), but it covers stereo detection only. The
+ * Jellyfin client stays in Kotlin, with the same endpoints, `Authorization:
+ * MediaBrowser` header, URL shapes, and session reporting, until a later stage
+ * of docs/adr/0001-rust-shared-core-vs-rewrite.md decides to bind questkit's
+ * `jellyfin-client` instead. Passwords are never stored or logged; playback
  * and artwork URLs carry the access token, so no method logs a URL or body.
  */
 
@@ -121,6 +123,18 @@ data class ResolvedJellyfinPlayback(
     val method: JellyfinPlayMethod,
 )
 
+/**
+ * One negotiated play: the [playable] to load plus the session Jellyfin opened for it. The
+ * [playSessionId] is the one the server put in a DirectStream or transcode URL, so reports must
+ * carry it (with [sourceId] and [method]) for the server to track and stop the right job.
+ */
+data class JellyfinPlayback(
+    val playable: Playable,
+    val playSessionId: String?,
+    val sourceId: String,
+    val method: JellyfinPlayMethod,
+)
+
 data class QuickConnectChallenge(val code: String, val secret: String) {
     override fun toString(): String = "QuickConnectChallenge(code=$code secret=<redacted>)"
 }
@@ -193,10 +207,12 @@ internal class PrefsJellyfinSessionStore(
 
     override fun load(): JellyfinSession? {
         val server = prefs.getString(KEY_SERVER, null)?.takeIf { it.isNotBlank() }
-        val token = storedToken.read()?.takeIf { it.isNotBlank() }
+        val stored = storedToken.read()
+        val token = stored?.takeIf { it.isNotBlank() }
         if (token == null) {
             // A session whose token is gone (for example the Keystore key was lost) is no session.
-            if (server != null) clear()
+            // A token the keystore cannot read just now is still stored, and the session with it.
+            if (server != null && (stored != null || !storedToken.isStored())) clear()
             return null
         }
         if (server == null) return null
@@ -505,15 +521,18 @@ class JellyfinClient internal constructor(
         return jellyfinDirectPlayUrl(active.serverUrl, itemId, active.accessToken, mediaSourceId)
     }
 
-    /** Negotiate playback and build the [Playable] the existing player consumes. */
-    fun playable(item: JellyfinItem): Playable {
+    /**
+     * Negotiate playback with a single `PlaybackInfo` call and build the [Playable] the existing
+     * player consumes, together with that call's session, source and play method.
+     */
+    fun playback(item: JellyfinItem): JellyfinPlayback {
         val active = requireSession()
         val info = playbackInfo(item.id)
         if (info.errorCode != null) throw JellyfinException("Jellyfin refused playback (${info.errorCode})")
         val resolved = jellyfinResolvePlayback(active.serverUrl, item.id, info, active.accessToken)
         val detailed = runCatching { item(item.id) }.getOrDefault(item)
         val video = detailed.videoStream
-        return Playable(
+        val playable = Playable(
             title = detailed.title,
             directUrl = resolved.url,
             hlsUrl = resolved.url,
@@ -527,6 +546,7 @@ class JellyfinClient internal constructor(
             sourceKind = SourceKind.JELLYFIN,
             sourceItemId = detailed.id,
         )
+        return JellyfinPlayback(playable, info.playSessionId, resolved.sourceId, resolved.method)
     }
 
     private fun playbackStreams(item: JellyfinItem, type: String): List<PlexPlaybackStream> =
@@ -544,11 +564,17 @@ class JellyfinClient internal constructor(
     // -- Session reporting --------------------------------------------------------
 
     /** `POST /Sessions/Playing`. */
-    fun reportPlaying(itemId: String, playSessionId: String?, positionMs: Long, mediaSourceId: String? = null) {
+    fun reportPlaying(
+        itemId: String,
+        playSessionId: String?,
+        positionMs: Long,
+        mediaSourceId: String? = null,
+        method: JellyfinPlayMethod = JellyfinPlayMethod.DIRECT_PLAY,
+    ) {
         val active = requireSession()
         val body = JSONObject()
             .put("ItemId", itemId)
-            .put("PlayMethod", JellyfinPlayMethod.DIRECT_PLAY.wire)
+            .put("PlayMethod", method.wire)
             .put("CanSeek", true)
             .put("IsPaused", false)
             .put("PositionTicks", jellyfinMsToTicks(positionMs))
@@ -564,26 +590,30 @@ class JellyfinClient internal constructor(
         positionMs: Long,
         isPaused: Boolean,
         eventName: String = "TimeUpdate",
+        mediaSourceId: String? = null,
+        method: JellyfinPlayMethod = JellyfinPlayMethod.DIRECT_PLAY,
     ) {
         val active = requireSession()
         val body = JSONObject()
             .put("ItemId", itemId)
-            .put("PlayMethod", JellyfinPlayMethod.DIRECT_PLAY.wire)
+            .put("PlayMethod", method.wire)
             .put("CanSeek", true)
             .put("IsPaused", isPaused)
             .put("PositionTicks", jellyfinMsToTicks(positionMs))
             .put("EventName", eventName)
         playSessionId?.let { body.put("PlaySessionId", it) }
+        mediaSourceId?.let { body.put("MediaSourceId", it) }
         execute(authed("POST", active, "/Sessions/Playing/Progress", body.toString()), label = "/Sessions/Playing/Progress")
     }
 
-    /** `POST /Sessions/Playing/Stopped`. */
-    fun reportStopped(itemId: String, playSessionId: String?, positionMs: Long) {
+    /** `POST /Sessions/Playing/Stopped`; the session id lets the server end a transcode job. */
+    fun reportStopped(itemId: String, playSessionId: String?, positionMs: Long, mediaSourceId: String? = null) {
         val active = requireSession()
         val body = JSONObject()
             .put("ItemId", itemId)
             .put("PositionTicks", jellyfinMsToTicks(positionMs))
         playSessionId?.let { body.put("PlaySessionId", it) }
+        mediaSourceId?.let { body.put("MediaSourceId", it) }
         execute(authed("POST", active, "/Sessions/Playing/Stopped", body.toString()), label = "/Sessions/Playing/Stopped")
     }
 
