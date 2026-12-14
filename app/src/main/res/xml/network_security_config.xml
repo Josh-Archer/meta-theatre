@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Media servers are user-entered and are often plain http on a home LAN (a Plex
+  connection by IP, a Jellyfin box on :8096), so cleartext stays permitted by
+  default. The fixed services this app talks to are HTTPS only and are pinned
+  that way here, so a downgraded or mistyped URL to them fails instead of
+  sending a Plex account token or viewed coordinates in the clear.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">plex.tv</domain>
+        <domain includeSubdomains="true">api.open-meteo.com</domain>
+    </domain-config>
+</network-security-config>
