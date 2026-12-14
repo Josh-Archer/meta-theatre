@@ -266,7 +266,12 @@ class JellyfinClientTest {
                 else -> JellyfinHttpResponse(404, "")
             }
         }
-        val playable = client.playable(JellyfinItem(id = "m1", title = "Avatar", type = "Movie"))
+        val playback = client.playback(JellyfinItem(id = "m1", title = "Avatar", type = "Movie"))
+        val playable = playback.playable
+        assertEquals("sess-1", playback.playSessionId)
+        assertEquals("src-1", playback.sourceId)
+        assertEquals(JellyfinPlayMethod.DIRECT_PLAY, playback.method)
+        assertEquals("one PlaybackInfo call per play", 1, transport.requests.count { it.url.endsWith("/PlaybackInfo") })
         assertEquals(
             "http://nas.example:8096/Videos/m1/stream?static=true&MediaSourceId=src-1&api_key=tok-123",
             playable.directUrl,
@@ -323,6 +328,9 @@ class JellyfinClientTest {
         client.reportPlaying("m1", "sess-1", 5_000L, "src-1")
         client.reportProgress("m1", "sess-1", 61_500L, isPaused = true)
         client.reportStopped("m1", "sess-1", 62_000L)
+        client.reportPlaying("m2", "sess-2", 0L, "src-2", JellyfinPlayMethod.TRANSCODE)
+        client.reportProgress("m2", "sess-2", 1_000L, isPaused = false, mediaSourceId = "src-2", method = JellyfinPlayMethod.TRANSCODE)
+        client.reportStopped("m2", "sess-2", 2_000L, "src-2")
 
         val playing = transport.requests.first { it.url.endsWith("/Sessions/Playing") }
         val playingBody = JSONObject(playing.body!!)
@@ -338,6 +346,76 @@ class JellyfinClientTest {
 
         val stopped = transport.requests.first { it.url.endsWith("/Sessions/Playing/Stopped") }
         assertEquals(620_000_000L, JSONObject(stopped.body!!).getLong("PositionTicks"))
+
+        val transcoded = transport.requests.filter { JSONObject(it.body!!).optString("ItemId") == "m2" }
+            .map { JSONObject(it.body!!) }
+        assertEquals(3, transcoded.size)
+        assertEquals(listOf("Transcode", "Transcode"), transcoded.take(2).map { it.getString("PlayMethod") })
+        transcoded.forEach {
+            assertEquals("sess-2", it.getString("PlaySessionId"))
+            assertEquals("src-2", it.getString("MediaSourceId"))
+        }
+    }
+
+    @Test fun modelReportsTheSessionOfTheOnePlaybackInfoCallItPlayed() {
+        val sessions = mutableListOf<String>()
+        val transport = FakeTransport { request ->
+            when {
+                request.url.endsWith("/PlaybackInfo") -> {
+                    val id = "sess-${sessions.size + 1}".also { sessions += it }
+                    JellyfinHttpResponse(
+                        200,
+                        """{"PlaySessionId":"$id","MediaSources":[
+                            {"Id":"src-9","SupportsDirectPlay":false,"SupportsDirectStream":false,
+                             "SupportsTranscoding":true,
+                             "TranscodingUrl":"/videos/m1/master.m3u8?MediaSourceId=src-9&PlaySessionId=$id"}]}""",
+                    )
+                }
+                request.url.contains("/Items?") -> JellyfinHttpResponse(
+                    200,
+                    """{"Items":[{"Id":"m1","Name":"Avatar","Type":"Movie"}],"TotalRecordCount":1}""",
+                )
+                request.url.contains("/Users/user-1/Items/m1") -> JellyfinHttpResponse(
+                    200,
+                    """{"Id":"m1","Name":"Avatar","Type":"Movie"}""",
+                )
+                else -> JellyfinHttpResponse(204, "")
+            }
+        }
+        val store = MemoryJellyfinSessionStore().apply {
+            save(JellyfinSession("http://nas.example:8096", "tok-123", "user-1", "alice", "srv-1", "device-1"))
+        }
+        val client = JellyfinClient(store, transport, "device-1")
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val native = org.mockito.Mockito.mock(androidx.media3.exoplayer.ExoPlayer::class.java)
+        val screen = ScreenPlayer(context) { _, _, _ -> native }
+        val model = TheatreModel(
+            context, screen, org.mockito.Mockito.mock(PlexClient::class.java),
+            kotlinx.coroutines.Dispatchers.Unconfined, client,
+        )
+        try {
+            model.openJellyfinLibrary(JellyfinLibrary("lib-1", "Movies", "movies"))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val items = model.browse.value as Browse.JellyfinItems
+            items.onOpen(items.items.single())
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            model.closeToHome()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            assertEquals("one PlaybackInfo call per play", listOf("sess-1"), sessions)
+            val playing = transport.requests.single { it.url.endsWith("/Sessions/Playing") }
+            val playingBody = JSONObject(playing.body!!)
+            assertEquals("sess-1", playingBody.getString("PlaySessionId"))
+            assertEquals("src-9", playingBody.getString("MediaSourceId"))
+            assertEquals("Transcode", playingBody.getString("PlayMethod"))
+            val stopped = transport.requests.last { it.url.endsWith("/Sessions/Playing/Stopped") }
+            val stoppedBody = JSONObject(stopped.body!!)
+            assertEquals("Stopped ends the transcode the stream URL names", "sess-1", stoppedBody.getString("PlaySessionId"))
+            assertEquals("src-9", stoppedBody.getString("MediaSourceId"))
+        } finally {
+            model.release()
+            screen.release()
+        }
     }
 
     @Test fun libraryViewsAndResumeMapThroughSourceAdapter() {

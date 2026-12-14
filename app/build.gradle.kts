@@ -97,7 +97,10 @@ android {
     }
 
     lint {
-        abortOnError = false
+        // Findings that predate the CI gate are grandfathered in the baseline; anything new fails
+        // lintDebug. Regenerate with `./gradlew updateLintBaseline` only to drop fixed entries.
+        abortOnError = true
+        baseline = file("lint-baseline.xml")
         checkReleaseBuilds = false
     }
 

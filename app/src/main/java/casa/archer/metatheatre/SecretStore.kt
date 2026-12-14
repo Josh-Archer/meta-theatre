@@ -2,12 +2,15 @@ package casa.archer.metatheatre
 
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Log
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -18,9 +21,22 @@ interface SecretCipher {
     /** @throws IllegalStateException when the secret cannot be wrapped; nothing may be stored then. */
     fun encrypt(plain: String): String
 
-    /** Returns null when [stored] cannot be unwrapped: wrong or lost key, or a damaged value. */
+    /**
+     * Returns null when [stored] can never be unwrapped: wrong, lost or invalidated key, or a
+     * damaged value.
+     * @throws SecretUnavailableException when the keystore cannot be used right now; the stored
+     * value may still be readable later and must be kept.
+     */
     fun decrypt(stored: String): String?
 }
+
+/**
+ * The keystore failed in a way that says nothing about the stored value, for example keystore2
+ * being busy or not ready just after boot. Unlike a null from [SecretCipher.decrypt], this is no
+ * reason to delete a sign-in.
+ */
+class SecretUnavailableException(cause: Throwable) :
+    Exception("The device keystore is unavailable right now", cause)
 
 /**
  * AES-256-GCM under a key that is generated inside the Android Keystore and never leaves it, so a
@@ -41,23 +57,34 @@ internal class KeystoreSecretCipher(private val alias: String = KEY_ALIAS) : Sec
         throw IllegalStateException("The device keystore could not protect the sign-in", e)
     } catch (e: ProviderException) {
         throw IllegalStateException("The device keystore could not protect the sign-in", e)
+    } catch (e: IOException) {
+        throw IllegalStateException("The device keystore could not protect the sign-in", e)
     }
 
     override fun decrypt(stored: String): String? {
         if (!stored.startsWith(PREFIX)) return null
+        val bytes = try {
+            Base64.getDecoder().decode(stored.substring(PREFIX.length))
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        if (bytes.size <= IV_BYTES) return null
         return try {
-            val bytes = Base64.getDecoder().decode(stored.substring(PREFIX.length))
-            if (bytes.size <= IV_BYTES) return null
             val key = key(createIfMissing = false) ?: return null
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
             String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+        } catch (e: AEADBadTagException) {
+            // Damaged, or sealed under a key this keystore no longer holds.
+            null
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            null
         } catch (e: GeneralSecurityException) {
-            null
+            throw SecretUnavailableException(e)
         } catch (e: ProviderException) {
-            null
-        } catch (e: IllegalArgumentException) {
-            null
+            throw SecretUnavailableException(e)
+        } catch (e: IOException) {
+            throw SecretUnavailableException(e)
         }
     }
 
@@ -92,8 +119,9 @@ internal class KeystoreSecretCipher(private val alias: String = KEY_ALIAS) : Sec
  *
  * Builds before this class existed wrote the secret as plain text under [legacyKey]. The first
  * [read] wraps that value and removes the plain copy in the same `commit()`, so the secret is
- * never absent from disk part-way through. A wrapped value that can no longer be unwrapped is
- * removed, and the caller sees a signed-out state.
+ * never absent from disk part-way through. A wrapped value that can never be unwrapped is
+ * removed, and the caller sees a signed-out state. When the keystore is only unavailable for now,
+ * the value is kept: that one read returns null and a later read tries again.
  */
 internal class SecretPref(
     private val prefs: SharedPreferences,
@@ -108,7 +136,12 @@ internal class SecretPref(
         val stored = prefs.getString(key, null)
         if (stored != null) {
             cached?.let { (wrapped, plain) -> if (wrapped == stored) return plain }
-            val plain = cipher.decrypt(stored)
+            val plain = try {
+                cipher.decrypt(stored)
+            } catch (e: SecretUnavailableException) {
+                Log.w(TAG, "Stored sign-in $key cannot be read yet; keeping it", e)
+                return null
+            }
             if (plain == null) {
                 Log.w(TAG, "Stored sign-in $key can no longer be read; clearing it")
                 cached = null
@@ -135,6 +168,9 @@ internal class SecretPref(
         if (prefs.edit().putString(key, wrapped).remove(legacyKey).commit()) cached = wrapped to legacy
         return legacy
     }
+
+    /** True while a value (wrapped, or plain from an older build) is still stored. */
+    fun isStored(): Boolean = prefs.contains(key) || prefs.contains(legacyKey)
 
     /** Adds the wrapped [value] to [editor] and drops any plain copy; the caller commits. */
     fun put(editor: SharedPreferences.Editor, value: String): SharedPreferences.Editor {

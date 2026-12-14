@@ -53,14 +53,19 @@ class FakeAndroidKeyStore private constructor() : Provider(NAME, 1.0, "Test stan
     }
 
     private class StoreSpi(private val keys: MutableMap<String, SecretKey>) : KeyStoreSpi() {
-        override fun engineGetKey(alias: String?, password: CharArray?): Key? = keys[alias]
+        override fun engineGetKey(alias: String?, password: CharArray?): Key? {
+            getKeyFailure?.let { throw it }
+            return keys[alias]
+        }
         override fun engineContainsAlias(alias: String?): Boolean = keys.containsKey(alias)
         override fun engineDeleteEntry(alias: String?) { keys.remove(alias) }
         override fun engineAliases(): Enumeration<String> = Collections.enumeration(keys.keys)
         override fun engineSize(): Int = keys.size
         override fun engineIsKeyEntry(alias: String?): Boolean = keys.containsKey(alias)
         override fun engineIsCertificateEntry(alias: String?): Boolean = false
-        override fun engineLoad(stream: InputStream?, password: CharArray?) = Unit
+        override fun engineLoad(stream: InputStream?, password: CharArray?) {
+            loadFailure?.let { throw it }
+        }
         override fun engineStore(stream: OutputStream?, password: CharArray?) = Unit
         override fun engineGetCertificateChain(alias: String?): Array<Certificate>? = null
         override fun engineGetCertificate(alias: String?): Certificate? = null
@@ -76,6 +81,18 @@ class FakeAndroidKeyStore private constructor() : Provider(NAME, 1.0, "Test stan
 
     companion object {
         const val NAME = "AndroidKeyStore"
+
+        /** When set, every key store load throws it, as keystore2 can under load or right after boot. */
+        @Volatile var loadFailure: Throwable? = null
+
+        /** When set, every key lookup throws it; the keys themselves are kept. */
+        @Volatile var getKeyFailure: Throwable? = null
+
+        /** Ends any simulated transient failure. */
+        fun recover() {
+            loadFailure = null
+            getKeyFailure = null
+        }
 
         /** The spec the app last generated a key with, for asserting how the key is protected. */
         @Volatile var lastSpec: KeyGenParameterSpec? = null

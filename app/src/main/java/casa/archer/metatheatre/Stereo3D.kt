@@ -44,7 +44,7 @@ data class DetectedStereo(
             StereoFormat.MVC -> "3D MVC"
             StereoFormat.MV_HEVC -> "3D MV-HEVC"
             StereoFormat.UNSPECIFIED_3D -> "3D"
-        }
+        } + if (swapsEyes(format, eyeOrder)) " · right eye first, shown in 2D" else ""
 
     companion object {
         val MONO = DetectedStereo()
@@ -80,10 +80,28 @@ fun detectStereo(
     )
 }
 
-/** Route a detected format to the video panel's stereo mode, if it has one. */
-fun stereoModeFor(format: StereoFormat): StereoMode = when (format) {
-    StereoFormat.HALF_SIDE_BY_SIDE, StereoFormat.FULL_SIDE_BY_SIDE -> StereoMode.LeftRight
-    StereoFormat.HALF_OVER_UNDER, StereoFormat.FULL_OVER_UNDER -> StereoMode.UpDown
+/**
+ * True when a packed frame holds the right eye first (right-left, or bottom-top). The panel's
+ * stereo modes only know left-right and top-bottom, so these titles cannot be shown in 3D yet.
+ */
+fun swapsEyes(format: StereoFormat, eyeOrder: EyeOrder): Boolean = when (format) {
+    StereoFormat.HALF_SIDE_BY_SIDE, StereoFormat.FULL_SIDE_BY_SIDE -> eyeOrder == EyeOrder.RIGHT_LEFT
+    StereoFormat.HALF_OVER_UNDER, StereoFormat.FULL_OVER_UNDER -> eyeOrder == EyeOrder.BOTTOM_TOP
+    else -> false
+}
+
+/**
+ * Route a detected format to the video panel's stereo mode, if it has one.
+ *
+ * Meta Spatial SDK's [StereoMode] has no right-left or bottom-top mode, and showing those titles
+ * as LeftRight/UpDown would hand each eye the other eye's view and invert every depth cue. They
+ * are shown in 2D from the first half of the frame (the right-eye view) instead.
+ */
+fun stereoModeFor(format: StereoFormat, eyeOrder: EyeOrder = EyeOrder.LEFT_RIGHT): StereoMode = when (format) {
+    StereoFormat.HALF_SIDE_BY_SIDE, StereoFormat.FULL_SIDE_BY_SIDE ->
+        if (swapsEyes(format, eyeOrder)) StereoMode.MonoLeft else StereoMode.LeftRight
+    StereoFormat.HALF_OVER_UNDER, StereoFormat.FULL_OVER_UNDER ->
+        if (swapsEyes(format, eyeOrder)) StereoMode.MonoUp else StereoMode.UpDown
     // Mono, MVC, MV-HEVC, and unspecified 3D have no packed panel mode here.
     else -> StereoMode.None
 }

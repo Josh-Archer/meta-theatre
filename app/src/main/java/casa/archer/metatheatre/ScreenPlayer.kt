@@ -32,6 +32,7 @@ data class Transport(
     val videoHeight: Int = 0,
     val playbackMode: String = "",
     val stereoFormat: StereoFormat = StereoFormat.MONO,
+    val stereoEyeOrder: EyeOrder = EyeOrder.LEFT_RIGHT,
     val quality: PlaybackQuality = PlaybackQuality.ORIGINAL,
     val sourceWidth: Int = 0,
     val sourceHeight: Int = 0,
@@ -39,6 +40,9 @@ data class Transport(
     val canRetry: Boolean = false,
     val reconnecting: Boolean = false,
 )
+
+/** The video panel's stereo mode for the title this transport describes. */
+internal val Transport.panelStereoMode get() = stereoModeFor(stereoFormat, stereoEyeOrder)
 
 /**
  * Original playback uses the source file. Quality controls request a Plex stream
@@ -91,6 +95,14 @@ class ScreenPlayer internal constructor(
     val subtitleCues = kotlinx.coroutines.flow.MutableStateFlow<List<Cue>>(emptyList())
 
     private val appContext = context.applicationContext
+
+    /**
+     * Stops decoding into the current surface before the panel that owns it is destroyed.
+     * The replacement panel hands its surface to [attach].
+     */
+    fun detachSurface() {
+        player?.clearVideoSurface()
+    }
 
     fun attach(surface: Surface) {
         val existing = player
@@ -153,6 +165,7 @@ class ScreenPlayer internal constructor(
             transport.value = Transport(
                 title = item.title, subtitle = item.subtitle, detail = "Opening the screen", positionMs = pendingPositionMs,
                 stereoFormat = item.stereo.format,
+                stereoEyeOrder = item.stereo.eyeOrder,
                 quality = quality, sourceWidth = item.sourceWidth, sourceHeight = item.sourceHeight,
                 playWhenReady = pendingPlayWhenReady,
             )
@@ -459,6 +472,7 @@ class ScreenPlayer internal constructor(
             playbackMode = listOf(route.label, item.stereo.label)
                 .filter { it.isNotBlank() }.joinToString(" · "),
             stereoFormat = item.stereo.format,
+            stereoEyeOrder = item.stereo.eyeOrder,
             quality = quality,
             sourceWidth = item.sourceWidth,
             sourceHeight = item.sourceHeight,
