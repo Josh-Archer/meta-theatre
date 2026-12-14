@@ -207,11 +207,12 @@ internal class PrefsJellyfinSessionStore(
 
     override fun load(): JellyfinSession? {
         val server = prefs.getString(KEY_SERVER, null)?.takeIf { it.isNotBlank() }
-        val token = storedToken.read()?.takeIf { it.isNotBlank() }
+        val stored = storedToken.read()
+        val token = stored?.takeIf { it.isNotBlank() }
         if (token == null) {
             // A session whose token is gone (for example the Keystore key was lost) is no session.
             // A token the keystore cannot read just now is still stored, and the session with it.
-            if (server != null && !storedToken.isStored()) clear()
+            if (server != null && (stored != null || !storedToken.isStored())) clear()
             return null
         }
         if (server == null) return null

@@ -462,6 +462,8 @@ class TheatreActivity : AppSystemActivity() {
     private fun replaceVideoPanel(stereo: StereoMode) {
         val previous = videoPanel ?: return
         screenPlayer.detachSurface()
+        // Only one screen_panel exists at a time; the overlays switch to the new one below.
+        previous.destroy()
         val video = createVideoPanel()
         grip?.overlays?.let { overlays ->
             grip?.overlays = ScreenOverlays(
@@ -472,7 +474,6 @@ class TheatreActivity : AppSystemActivity() {
                 subtitles = overlays.subtitles,
             )
         }
-        previous.destroy()
         grip?.syncOverlays(force = true)
         Log.i(TAG, "video panel rebuilt; stereo=$stereo")
     }
