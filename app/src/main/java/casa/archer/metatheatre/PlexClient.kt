@@ -540,7 +540,3 @@ private fun array(parent: JSONObject, key: String): JSONArray {
         else -> JSONArray()
     }
 }
-
-private fun redact(text: String): String {
-    return text.replace(Regex("(?i)(X-Plex-Token=)[^&\\s\"]+"), "$1***")
-}

@@ -692,6 +692,14 @@ internal fun jellyfinNormalizeBaseUrl(raw: String): String {
     return trimmed.trimEnd('/')
 }
 
+/**
+ * True when [serverUrl] as typed is plain `http://`, so a password posted to it crosses the
+ * network unencrypted. Anything else is either https or rejected by [jellyfinNormalizeBaseUrl]
+ * before a request is made.
+ */
+internal fun jellyfinIsCleartext(serverUrl: String): Boolean =
+    serverUrl.trim().startsWith("http://", ignoreCase = true)
+
 /** `encodeURIComponent`-compatible percent-encoding (the crate's `encode_component`). */
 internal fun jellyfinEncodeComponent(value: String): String {
     val hex = "0123456789ABCDEF"
